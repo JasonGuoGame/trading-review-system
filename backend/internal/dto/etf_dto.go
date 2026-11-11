@@ -64,35 +64,56 @@ type EtfOverviewResponse struct {
 	Observations     EtfObservations `json:"observations"`
 }
 
-// EtfBroadItem is one of the 8 fixed broad-base representatives.
-type EtfBroadItem struct {
-	Symbol      string  `json:"symbol"`
-	Name        string  `json:"name"`
-	TodayReturn float64 `json:"today_return"`
-	Ret5d       float64 `json:"ret_5d"`
-	Ret20d      float64 `json:"ret_20d"`
+// EtfCapitalMarket mirrors one row of etf_market_capital_monitor (market summary).
+type EtfCapitalMarket struct {
+	TradeDate           string  `json:"trade_date"`
+	EtfCount            int     `json:"etf_count"`
+	ActiveIndexCount    int     `json:"active_index_count"`
+	AbnormalVolumeCount int     `json:"abnormal_volume_count"`
+	SupportCount        int     `json:"support_count"`
+	SellPressureCount   int     `json:"sell_pressure_count"`
+	SupportScore        float64 `json:"support_score"`
+	SellPressureScore   float64 `json:"sell_pressure_score"`
+	MarketSignal        string  `json:"market_signal"`
+	MarketDescription   string  `json:"market_description"`
 }
 
-// EtfTrendSeries is one broad ETF's rebased trend line.
-type EtfTrendSeries struct {
-	Symbol string    `json:"symbol"`
-	Name   string    `json:"name"`
-	Values []float64 `json:"values"`
+// EtfCapitalMarketHistory is one point of the market score trend.
+type EtfCapitalMarketHistory struct {
+	TradeDate         string  `json:"trade_date"`
+	SupportScore      float64 `json:"support_score"`
+	SellPressureScore float64 `json:"sell_pressure_score"`
+	SupportCount      int     `json:"support_count"`
+	SellPressureCount int     `json:"sell_pressure_count"`
+	MarketSignal      string  `json:"market_signal"`
 }
 
-// EtfSpreads holds the two style-spread indicators.
-type EtfSpreads struct {
-	SizeStyle   float64 `json:"size_style"`   // 大小盘强弱差 = R(中证1000,5d) - R(沪深300,5d)
-	GrowthValue float64 `json:"growth_value"` // 成长价值强弱差 = R(创业板,5d) - R(上证50,5d)
+// EtfCapitalMonitorItem is one ETF row of the capital-behavior detail table.
+type EtfCapitalMonitorItem struct {
+	Symbol            string  `json:"symbol"`
+	Name              string  `json:"name"`
+	IndexGroup        string  `json:"index_group"`
+	IndexName         string  `json:"index_name"`
+	IsCore            bool    `json:"is_core"`
+	Weight            float64 `json:"weight"`
+	Amount            float64 `json:"amount"`
+	AmountMa20        float64 `json:"amount_ma20"`
+	AmountRatio       float64 `json:"amount_ratio"`
+	ChangePct         float64 `json:"change_pct"`
+	ClosePosition     float64 `json:"close_position"`
+	RelativeStrength  float64 `json:"relative_strength"`
+	SupportScore      float64 `json:"support_score"`
+	SellPressureScore float64 `json:"sell_pressure_score"`
+	SignalCode        string  `json:"signal_code"`
+	SignalDesc        string  `json:"signal_desc"`
 }
 
-// EtfBroadTrendResponse is the 宽基趋势 payload.
-type EtfBroadTrendResponse struct {
-	TradeDate  string           `json:"trade_date"`
-	Etfs       []EtfBroadItem   `json:"etfs"`
-	TrendDates []string         `json:"trend_dates"`
-	Trend      []EtfTrendSeries `json:"trend_series"`
-	Spreads    EtfSpreads       `json:"spreads"`
+// EtfCapitalMonitorResponse is the 宽基资金行为监控 payload.
+type EtfCapitalMonitorResponse struct {
+	TradeDate     string                    `json:"trade_date"`
+	Market        EtfCapitalMarket          `json:"market"`
+	MarketHistory []EtfCapitalMarketHistory `json:"market_history"`
+	Etfs          []EtfCapitalMonitorItem   `json:"etfs"`
 }
 
 // EtfIndustry is one row of the 行业主题 table.

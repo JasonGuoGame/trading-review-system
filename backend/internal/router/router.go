@@ -200,7 +200,7 @@ func Setup(handlers *handler.Handlers, mw *middleware.Middleware) *gin.Engine {
 	{
 		etf.GET("/meta", handlers.Etf.GetMeta)
 		etf.GET("/overview", handlers.Etf.GetOverview)
-		etf.GET("/broad-trend", handlers.Etf.GetBroadTrend)
+		etf.GET("/capital-monitor", handlers.Etf.GetCapitalMonitor)
 		etf.GET("/industries", handlers.Etf.GetIndustries)
 		etf.GET("/industry-etfs", handlers.Etf.GetIndustryEtfs)
 		etf.GET("/rotation", handlers.Etf.GetRotation)

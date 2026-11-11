@@ -53,11 +53,11 @@ func (h *EtfHandler) GetOverview(c *gin.Context) {
 	c.JSON(http.StatusOK, dto.APIResponse{Code: 200, Message: "OK", Data: data})
 }
 
-// GetBroadTrend returns the 宽基趋势 payload.
-func (h *EtfHandler) GetBroadTrend(c *gin.Context) {
-	data, err := h.service.GetBroadTrend(c.Query("trade_date"))
+// GetCapitalMonitor returns the 宽基资金行为监控 payload.
+func (h *EtfHandler) GetCapitalMonitor(c *gin.Context) {
+	data, err := h.service.GetCapitalMonitor(c.Query("trade_date"))
 	if err != nil {
-		log.Printf("[etf] broad-trend error: %v", err)
+		log.Printf("[etf] capital-monitor error: %v", err)
 		c.JSON(http.StatusInternalServerError, dto.APIResponse{Code: 500, Message: err.Error()})
 		return
 	}

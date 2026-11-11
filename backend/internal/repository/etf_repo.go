@@ -140,3 +140,143 @@ func (r *EtfRepository) GetMeta() (etfTypes, etfSubTypes, industryNames []string
 	}
 	return etfTypes, etfSubTypes, industryNames, nil
 }
+
+// ============================================================
+// 宽基ETF资金行为监控 — read-only over the pre-computed result tables.
+// ============================================================
+
+// EtfCapitalMarketRow mirrors one row of etf_market_capital_monitor.
+type EtfCapitalMarketRow struct {
+	TradeDate           string  `gorm:"column:trade_date"`
+	EtfCount            int     `gorm:"column:etf_count"`
+	ActiveIndexCount    int     `gorm:"column:active_index_count"`
+	AbnormalVolumeCount int     `gorm:"column:abnormal_volume_count"`
+	SupportCount        int     `gorm:"column:support_count"`
+	SellPressureCount   int     `gorm:"column:sell_pressure_count"`
+	SupportScore        float64 `gorm:"column:support_score"`
+	SellPressureScore   float64 `gorm:"column:sell_pressure_score"`
+	MarketSignal        string  `gorm:"column:market_signal"`
+	MarketDescription   string  `gorm:"column:market_description"`
+}
+
+// EtfCapitalMarketHistoryRow is one point of the market score trend.
+type EtfCapitalMarketHistoryRow struct {
+	TradeDate         string  `gorm:"column:trade_date"`
+	SupportScore      float64 `gorm:"column:support_score"`
+	SellPressureScore float64 `gorm:"column:sell_pressure_score"`
+	SupportCount      int     `gorm:"column:support_count"`
+	SellPressureCount int     `gorm:"column:sell_pressure_count"`
+	MarketSignal      string  `gorm:"column:market_signal"`
+}
+
+// EtfCapitalMonitorRow is one ETF row of the capital-behavior detail table.
+type EtfCapitalMonitorRow struct {
+	Symbol            string  `gorm:"column:symbol"`
+	Name              string  `gorm:"column:name"`
+	IndexGroup        string  `gorm:"column:index_group"`
+	IndexName         string  `gorm:"column:index_name"`
+	IsCore            int     `gorm:"column:is_core"`
+	Weight            float64 `gorm:"column:weight"`
+	Amount            float64 `gorm:"column:amount"`
+	AmountMa20        float64 `gorm:"column:amount_ma20"`
+	AmountRatio       float64 `gorm:"column:amount_ratio"`
+	ChangePct         float64 `gorm:"column:change_pct"`
+	ClosePosition     float64 `gorm:"column:close_position"`
+	RelativeStrength  float64 `gorm:"column:relative_strength"`
+	SupportScore      float64 `gorm:"column:support_score"`
+	SellPressureScore float64 `gorm:"column:sell_pressure_score"`
+	SignalCode        string  `gorm:"column:signal_code"`
+	SignalDesc        string  `gorm:"column:signal_desc"`
+}
+
+// GetCapitalMarketLatest returns the most recent trade_date in
+// etf_market_capital_monitor (formatted as YYYY-MM-DD).
+func (r *EtfRepository) GetCapitalMarketLatest() (string, error) {
+	var date string
+	err := r.quantDb.Raw(
+		`SELECT DATE_FORMAT(MAX(trade_date), '%Y-%m-%d') FROM etf_market_capital_monitor`,
+	).Scan(&date).Error
+	if err != nil {
+		return "", err
+	}
+	return date, nil
+}
+
+// GetCapitalMarket returns the market summary row for one trade date.
+func (r *EtfRepository) GetCapitalMarket(tradeDate string) (*EtfCapitalMarketRow, error) {
+	var row EtfCapitalMarketRow
+	err := r.quantDb.Raw(`
+		SELECT DATE_FORMAT(trade_date, '%Y-%m-%d') AS trade_date,
+			COALESCE(etf_count, 0)             AS etf_count,
+			COALESCE(active_index_count, 0)    AS active_index_count,
+			COALESCE(abnormal_volume_count, 0) AS abnormal_volume_count,
+			COALESCE(support_count, 0)         AS support_count,
+			COALESCE(sell_pressure_count, 0)   AS sell_pressure_count,
+			COALESCE(support_score, 0)         AS support_score,
+			COALESCE(sell_pressure_score, 0)   AS sell_pressure_score,
+			COALESCE(market_signal, '')        AS market_signal,
+			COALESCE(market_description, '')   AS market_description
+		FROM etf_market_capital_monitor
+		WHERE trade_date = ?
+	`, tradeDate).Scan(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// GetCapitalMarketHistory returns the last `limit` market summary rows in
+// ascending date order for the trend chart.
+func (r *EtfRepository) GetCapitalMarketHistory(limit int) ([]EtfCapitalMarketHistoryRow, error) {
+	var rows []EtfCapitalMarketHistoryRow
+	err := r.quantDb.Raw(`
+		SELECT * FROM (
+			SELECT DATE_FORMAT(trade_date, '%Y-%m-%d') AS trade_date,
+				COALESCE(support_score, 0)       AS support_score,
+				COALESCE(sell_pressure_score, 0) AS sell_pressure_score,
+				COALESCE(support_count, 0)       AS support_count,
+				COALESCE(sell_pressure_count, 0) AS sell_pressure_count,
+				COALESCE(market_signal, '')      AS market_signal
+			FROM etf_market_capital_monitor
+			ORDER BY trade_date DESC LIMIT ?
+		) t ORDER BY trade_date ASC
+	`, limit).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// GetCapitalMonitorEtfs returns per-ETF capital-behavior rows for one trade date,
+// enriched with name/core/weight/index from the monitor pool.
+func (r *EtfRepository) GetCapitalMonitorEtfs(tradeDate string) ([]EtfCapitalMonitorRow, error) {
+	var rows []EtfCapitalMonitorRow
+	err := r.quantDb.Raw(`
+		SELECT m.symbol,
+			COALESCE(p.etf_name, m.symbol) AS name,
+			m.index_group,
+			COALESCE(p.index_name, '') AS index_name,
+			COALESCE(p.is_core, 0) AS is_core,
+			COALESCE(p.weight, 1) AS weight,
+			COALESCE(m.amount, 0) AS amount,
+			COALESCE(m.amount_ma20, 0) AS amount_ma20,
+			COALESCE(m.amount_ratio, 0) AS amount_ratio,
+			COALESCE(m.change_pct, 0) AS change_pct,
+			COALESCE(m.close_position, 0) AS close_position,
+			COALESCE(m.relative_strength, 0) AS relative_strength,
+			COALESCE(m.support_score, 0) AS support_score,
+			COALESCE(m.sell_pressure_score, 0) AS sell_pressure_score,
+			COALESCE(m.signal_code, '') AS signal_code,
+			COALESCE(m.signal_desc, '') AS signal_desc
+		FROM etf_capital_monitor m
+		LEFT JOIN etf_monitor_pool p
+			ON p.symbol COLLATE utf8mb4_unicode_ci = m.symbol COLLATE utf8mb4_unicode_ci
+		   AND p.monitor_type = 'broad'
+		WHERE m.trade_date = ?
+		ORDER BY m.index_group, m.symbol
+	`, tradeDate).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}

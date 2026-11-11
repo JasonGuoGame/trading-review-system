@@ -699,8 +699,8 @@ export const apiSlice = createApi({
       query: (params) => ({ url: '/etf/overview', params }),
       transformResponse: (res) => res.data,
     }),
-    getEtfBroadTrend: builder.query({
-      query: (params) => ({ url: '/etf/broad-trend', params }),
+    getEtfCapitalMonitor: builder.query({
+      query: (params) => ({ url: '/etf/capital-monitor', params }),
       transformResponse: (res) => res.data,
     }),
     getEtfIndustries: builder.query({
@@ -832,7 +832,7 @@ export const {
   useGetRagAuthorsQuery,
   useGetEtfMetaQuery,
   useGetEtfOverviewQuery,
-  useGetEtfBroadTrendQuery,
+  useGetEtfCapitalMonitorQuery,
   useGetEtfIndustriesQuery,
   useGetEtfIndustryEtfsQuery,
   useGetEtfRotationQuery,

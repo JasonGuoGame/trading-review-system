@@ -3,7 +3,6 @@ package service
 import (
 	"fmt"
 	"sort"
-	"strings"
 
 	"trading-review-system/backend/internal/dto"
 	"trading-review-system/backend/internal/models"
@@ -241,120 +240,86 @@ func (s *EtfService) brief(w *etfWindow, symbol string) *dto.EtfBrief {
 	}
 }
 
-// broadDef identifies one of the 8 fixed broad-base representatives.
-type broadDef struct {
-	key, sub, pref, fallback string
-}
+// GetCapitalMonitor builds the 宽基资金行为监控 payload from the pre-computed
+// quant_db result tables (no indicator recomputation in Go).
+func (s *EtfService) GetCapitalMonitor(tradeDate string) (*dto.EtfCapitalMonitorResponse, error) {
+	if tradeDate == "" {
+		latest, err := s.repo.GetCapitalMarketLatest()
+		if err != nil {
+			return nil, err
+		}
+		tradeDate = latest
+	}
 
-var broadDefs = []broadDef{
-	{"上证50", "上证50", "510050", ""},
-	{"沪深300", "沪深300", "510300", ""},
-	{"中证500", "中证500", "510500", ""},
-	{"中证1000", "中证1000", "512100", ""},
-	{"中证2000", "中证2000", "563300", ""},
-	{"创业板", "创业板", "159915", ""},
-	{"科创50", "科创50", "588000", ""},
-	{"中证A500", "中证A500", "159338", "512050"},
-}
-
-// GetBroadTrend builds the 宽基趋势 payload.
-func (s *EtfService) GetBroadTrend(tradeDate string) (*dto.EtfBroadTrendResponse, error) {
-	w, err := s.loadWindow(tradeDate)
+	market, err := s.repo.GetCapitalMarket(tradeDate)
+	if err != nil {
+		return nil, err
+	}
+	history, err := s.repo.GetCapitalMarketHistory(30)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.repo.GetCapitalMonitorEtfs(tradeDate)
 	if err != nil {
 		return nil, err
 	}
 
-	type item struct {
-		key    string
-		symbol string
-	}
-	used := map[string]bool{}
-	var items []item
-	for _, def := range broadDefs {
-		sym := ""
-		if _, ok := w.info[def.pref]; ok {
-			sym = def.pref
-		} else if def.fallback != "" {
-			if _, ok := w.info[def.fallback]; ok {
-				sym = def.fallback
-			}
-		}
-		if sym == "" {
-			for _, inf := range w.infoAll {
-				if used[inf.Symbol] {
-					continue
-				}
-				if strings.Contains(inf.Name, def.sub) {
-					sym = inf.Symbol
-					break
-				}
-			}
-		}
-		if sym == "" {
-			continue
-		}
-		used[sym] = true
-		items = append(items, item{key: def.key, symbol: sym})
-	}
-
-	resp := &dto.EtfBroadTrendResponse{TradeDate: w.latest}
-	ret5 := map[string]float64{}
-	for _, it := range items {
-		closes := w.closes[it.symbol]
-		resp.Etfs = append(resp.Etfs, dto.EtfBroadItem{
-			Symbol:      it.symbol,
-			Name:        w.info[it.symbol].Name,
-			TodayReturn: ReturnN(closes, 1),
-			Ret5d:       ReturnN(closes, 5),
-			Ret20d:      ReturnN(closes, 20),
-		})
-		ret5[it.key] = ReturnN(closes, 5)
-	}
-	sort.Slice(resp.Etfs, func(i, j int) bool {
-		return resp.Etfs[i].TodayReturn > resp.Etfs[j].TodayReturn
-	})
-
-	trendDates := w.dates
-	if len(trendDates) > 30 {
-		trendDates = trendDates[len(trendDates)-30:]
-	}
-	resp.TrendDates = trendDates
-	for _, it := range items {
-		resp.Trend = append(resp.Trend, dto.EtfTrendSeries{
-			Symbol: it.symbol,
-			Name:   w.info[it.symbol].Name,
-			Values: w.rebaseSeries(it.symbol, trendDates),
+	etfs := make([]dto.EtfCapitalMonitorItem, 0, len(rows))
+	for _, r := range rows {
+		etfs = append(etfs, dto.EtfCapitalMonitorItem{
+			Symbol:            r.Symbol,
+			Name:              r.Name,
+			IndexGroup:        r.IndexGroup,
+			IndexName:         r.IndexName,
+			IsCore:            r.IsCore == 1,
+			Weight:            r.Weight,
+			Amount:            r.Amount,
+			AmountMa20:        r.AmountMa20,
+			AmountRatio:       r.AmountRatio,
+			ChangePct:         r.ChangePct,
+			ClosePosition:     r.ClosePosition,
+			RelativeStrength:  r.RelativeStrength,
+			SupportScore:      r.SupportScore,
+			SellPressureScore: r.SellPressureScore,
+			SignalCode:        r.SignalCode,
+			SignalDesc:        r.SignalDesc,
 		})
 	}
 
-	resp.Spreads = dto.EtfSpreads{
-		SizeStyle:   ret5["中证1000"] - ret5["沪深300"],
-		GrowthValue: ret5["创业板"] - ret5["上证50"],
+	marketHistory := make([]dto.EtfCapitalMarketHistory, 0, len(history))
+	for _, h := range history {
+		marketHistory = append(marketHistory, dto.EtfCapitalMarketHistory{
+			TradeDate:         h.TradeDate,
+			SupportScore:      h.SupportScore,
+			SellPressureScore: h.SellPressureScore,
+			SupportCount:      h.SupportCount,
+			SellPressureCount: h.SellPressureCount,
+			MarketSignal:      h.MarketSignal,
+		})
 	}
-	return resp, nil
-}
 
-// rebaseSeries rebases a symbol's close over the given dates to 100 at its first
-// available close, forward-filling gaps.
-func (w *etfWindow) rebaseSeries(sym string, dates []string) []float64 {
-	vals := make([]float64, len(dates))
-	base := 0.0
-	last := 0.0
-	for i, d := range dates {
-		c, ok := w.closeByDate[d][sym]
-		if !ok {
-			if last != 0 {
-				vals[i] = last
-			}
-			continue
+	mkt := dto.EtfCapitalMarket{}
+	if market != nil && market.TradeDate != "" {
+		mkt = dto.EtfCapitalMarket{
+			TradeDate:           market.TradeDate,
+			EtfCount:            market.EtfCount,
+			ActiveIndexCount:    market.ActiveIndexCount,
+			AbnormalVolumeCount: market.AbnormalVolumeCount,
+			SupportCount:        market.SupportCount,
+			SellPressureCount:   market.SellPressureCount,
+			SupportScore:        market.SupportScore,
+			SellPressureScore:   market.SellPressureScore,
+			MarketSignal:        market.MarketSignal,
+			MarketDescription:   market.MarketDescription,
 		}
-		if base == 0 {
-			base = c
-		}
-		last = c / base * 100
-		vals[i] = last
 	}
-	return vals
+
+	return &dto.EtfCapitalMonitorResponse{
+		TradeDate:     tradeDate,
+		Market:        mkt,
+		MarketHistory: marketHistory,
+		Etfs:          etfs,
+	}, nil
 }
 
 // groupIndustries returns non-empty industries with their member symbols.

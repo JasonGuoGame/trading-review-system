@@ -25,7 +25,7 @@ const EtfKlineChart = ({ klines }) => {
             <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: '#c9d1d9' }} />
             <Bar yAxisId="price" dataKey="wick" fill="#8b949e" barSize={1} isAnimationActive={false} />
             <Bar yAxisId="price" dataKey="body" barSize={6} isAnimationActive={false}>
-              {chartData.map((d, i) => <Cell key={i} fill={d.up ? UP : DOWN} />)}
+              {chartData.map((d, i) => <Cell key={i} fill={d.up ? UP : '#ffffff'} />)}
             </Bar>
             <Line yAxisId="price" type="monotone" dataKey="ma5" stroke="#faad14" strokeWidth={1.2} dot={false} connectNulls />
             <Line yAxisId="price" type="monotone" dataKey="ma20" stroke="#1677ff" strokeWidth={1.2} dot={false} connectNulls />
