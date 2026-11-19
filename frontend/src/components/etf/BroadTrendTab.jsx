@@ -243,7 +243,7 @@ const BroadTrendTab = ({ tradeDate, onOpenDetail }) => {
             />
             <Legend wrapperStyle={{ fontSize: 12 }} />
             <Line type="monotone" dataKey="承接强度" stroke={UP} strokeWidth={2} dot={false} connectNulls />
-            <Line type="monotone" dataKey="卖压强度" stroke={DOWN} strokeWidth={2} dot={false} connectNulls />
+            <Line type="monotone" dataKey="卖压强度" stroke="#ffffff" strokeWidth={2} dot={false} connectNulls />
           </LineChart>
         </ResponsiveContainer>
       </Card>

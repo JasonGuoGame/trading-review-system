@@ -110,7 +110,7 @@ func (s *MarketAttackService) GetTopAttacks(date string) (*dto.MarketAttackTopRe
 		// attack_score = 进攻票数量 * 3 + 进攻类成交额 * 0.3 + 龙头涨幅 * 2 + 涨停数量 * 5
 		item.AttackScore = float64(item.AttackCount)*3 + item.AttackAmount*0.3 + item.LeaderPct*2 + float64(item.LimitUpCount)*5
 		// retreat_score = 撤退票数量 * 3 + 撤退类成交额 * 0.3 + 跌停数量 * 5
-		item.RetreatScore = float64(item.RetreatCount)*3 + item.RetreatAmount*0.3 + float64(item.LimitDownCount)*5 
+		item.RetreatScore = float64(item.RetreatCount)*3 + item.RetreatAmount*0.3 + float64(item.LimitDownCount)*5
 		item.NetScore = item.AttackScore - item.RetreatScore
 
 		if item.NewStockCount > 0 {
@@ -276,6 +276,80 @@ func (s *MarketAttackService) GetSectorDetail(date, sectorName string) (*dto.Sec
 	}, nil
 }
 
+// GetAllAnomalyStocks returns every volume-anomaly stock for a date, deduped by
+// symbol (matching the summary's total_new_stocks count) and enriched with
+// kline-sourced turnover (the log amount columns are not reliable).
+func (s *MarketAttackService) GetAllAnomalyStocks(date string) (*dto.AllAnomalyStocksResponse, error) {
+	if date == "" {
+		var err error
+		date, err = s.repo.GetLatestTradeDate()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	logs, err := s.repo.GetAttackLogs(date)
+	if err != nil {
+		return nil, err
+	}
+
+	amountMap, err := s.repo.GetAllStockAmounts(date)
+	if err != nil {
+		log.Printf("[market-attack] GetAllStockAmounts error: %v", err)
+		amountMap = make(map[string]repository.KlineAmountRow)
+	}
+
+	type agg struct {
+		detail  dto.AllAnomalyStockDetail
+		sectors map[string]bool
+	}
+	bySym := make(map[string]*agg)
+	var order []string
+	for _, log := range logs {
+		a, ok := bySym[log.Symbol]
+		if !ok {
+			amountToday, amountYesterday := log.AmountToday, log.AmountYesterday
+			if amt, ok := amountMap[log.Symbol]; ok {
+				amountToday, amountYesterday = amt.AmountToday, amt.AmountYesterday
+			}
+			a = &agg{
+				detail: dto.AllAnomalyStockDetail{
+					Symbol:          log.Symbol,
+					Name:            log.Name,
+					AmountYesterday: amountYesterday,
+					AmountToday:     amountToday,
+					AmountDiff:      amountToday - amountYesterday,
+					PctChg:          log.PctChg,
+					ClosePos:        log.ClosePos,
+					ActionType:      log.ActionType,
+				},
+				sectors: map[string]bool{log.SectorName: true},
+			}
+			bySym[log.Symbol] = a
+			order = append(order, log.Symbol)
+		} else {
+			a.sectors[log.SectorName] = true
+		}
+	}
+
+	stocks := make([]dto.AllAnomalyStockDetail, 0, len(order))
+	for _, sym := range order {
+		a := bySym[sym]
+		names := make([]string, 0, len(a.sectors))
+		for name := range a.sectors {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		a.detail.SectorName = strings.Join(names, "、")
+		stocks = append(stocks, a.detail)
+	}
+	sort.Slice(stocks, func(i, j int) bool {
+		return stocks[i].AmountToday > stocks[j].AmountToday
+	})
+
+	return &dto.AllAnomalyStocksResponse{TradeDate: date, Total: len(stocks), Stocks: stocks}, nil
+}
+
 func (s *MarketAttackService) GetSectorTrend(sectorName string) (*dto.MarketAttackTrendResponse, error) {
 	logs, err := s.repo.GetHistoricalSectorStats(sectorName, 20)
 	if err != nil {
@@ -322,10 +396,10 @@ func (s *MarketAttackService) GetTopVolume(tradeDate string) (*dto.TopVolumeResp
 	// Batch-fetch sector relations and build per-symbol map.
 	// Sector names are prefixed: "概念-XXX" or "行业-XXX".
 	type sectorGroups struct {
-		concept   string
-		industry  string
+		concept       string
+		industry      string
 		allConcepts   []string // all concepts for counting
-	allIndustries []string // all industries for counting
+		allIndustries []string // all industries for counting
 	}
 	sectorMap := make(map[string]*sectorGroups)
 	conceptSet := make(map[string]bool)  // dedup concepts per stock
@@ -489,6 +563,35 @@ func (s *MarketAttackService) GetLimitSummary(tradeDate string) (*dto.LimitSumma
 		BrokenLimit: toDTO(broken),
 		LimitDown:   toDTO(limitDown),
 	}, nil
+}
+
+// GetSectorVolumeRanking returns all sectors with today's AR above the
+// expansion threshold (AR = 当日成交额 ÷ 前20交易日成交额均值，不含当日).
+func (s *MarketAttackService) GetSectorVolumeRanking(tradeDate string) (*dto.SectorVolumeResponse, error) {
+	if tradeDate == "" {
+		latest, _ := s.repo.GetLatestTradeDate()
+		tradeDate = latest
+	}
+	rows, err := s.repo.GetSectorVolumeRanking(tradeDate, 200)
+	if err != nil {
+		return nil, fmt.Errorf("板块放量查询失败: %w", err)
+	}
+
+	sectors := make([]dto.SectorVolumeItem, 0, len(rows))
+	for _, r := range rows {
+		if s.shouldFilter(r.SectorName) {
+			continue
+		}
+		sectors = append(sectors, dto.SectorVolumeItem{
+			SectorName:    r.SectorName,
+			AmountToday:   r.AmountToday,
+			AmountMA20:    r.AmountMA20,
+			AR:            r.AR,
+			StockCount:    r.StockCount,
+			IsFirstBlowup: r.IsFirstBlowup == 1,
+		})
+	}
+	return &dto.SectorVolumeResponse{TradeDate: tradeDate, Sectors: sectors}, nil
 }
 
 // GetLimitStocks returns individual stocks for a sector's limit event type.

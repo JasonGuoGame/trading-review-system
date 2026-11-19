@@ -2,7 +2,7 @@ import { FireOutlined, ReloadOutlined, SwapOutlined } from '@ant-design/icons'
 import { Button, Card, Col, DatePicker, Divider, Empty, Modal, Progress, Row, Space, Spin, Statistic, Table, Tag, Typography } from 'antd'
 import dayjs from 'dayjs'
 import { useMemo, useState } from 'react'
-import { useGetLimitSummaryQuery, useGetSectorAttackDetailQuery, useGetSectorAttackTrendQuery, useGetTopMarketAttacksQuery, useGetTopVolumeStocksQuery, useLazyGetLimitStocksQuery } from '../app/api'
+import { useGetLimitSummaryQuery, useGetMarketAttackStocksQuery, useGetSectorAttackDetailQuery, useGetSectorAttackTrendQuery, useGetSectorVolumeRankingQuery, useGetTopMarketAttacksQuery, useGetTopVolumeStocksQuery, useLazyGetLimitStocksQuery } from '../app/api'
 import AttackTrendChart from '../components/attack/AttackTrendChart'
 import BattlefieldOverview from '../components/attack/BattlefieldOverview'
 import LeaderHierarchy from '../components/attack/LeaderHierarchy'
@@ -11,9 +11,18 @@ import ThermalBattlefield from '../components/attack/ThermalBattlefield'
 
 const { Title, Text } = Typography
 
+const arColor = (v) => {
+  if (v >= 2) return '#cf1322'
+  if (v >= 1.5) return '#ff4d4f'
+  if (v >= 1.2) return '#fa8c16'
+  if (v >= 0.8) return '#8b949e'
+  return '#52c41a'
+}
+
 const MarketAttackPage = () => {
   const [tradeDate, setTradeDate] = useState(dayjs().format('YYYY-MM-DD'))
   const [selectedSector, setSelectedSector] = useState(null)
+  const [trendSector, setTrendSector] = useState(null)
 
   const { data, isLoading, isFetching, refetch } = useGetTopMarketAttacksQuery(
     { trade_date: tradeDate },
@@ -25,6 +34,7 @@ const MarketAttackPage = () => {
   const summary = data?.summary || {}
 
   const { data: limitSummary } = useGetLimitSummaryQuery(tradeDate)
+  const { data: sectorVolume } = useGetSectorVolumeRankingQuery(tradeDate)
   const [triggerLimitStocks, { data: limitStocksData, isFetching: limitStocksLoading }] = useLazyGetLimitStocksQuery()
   const [limitStocksModal, setLimitStocksModal] = useState(null)
 
@@ -39,6 +49,15 @@ const MarketAttackPage = () => {
       setAttackSectorModal({ name: summary.top_attack_sector, trade_date: tradeDate })
     }
   }
+
+  // 全场量能异动个股 → 全部异动个股明细
+  const [allStocksModal, setAllStocksModal] = useState(false)
+  // 板块放量 → 全部 AR > 1.1 板块
+  const [sectorVolumeModal, setSectorVolumeModal] = useState(false)
+  const { data: allStocksData, isFetching: allStocksLoading } = useGetMarketAttackStocksQuery(
+    { trade_date: tradeDate },
+    { skip: !allStocksModal },
+  )
 
   const handleLimitSectorClick = (sectorName, title, eventType) => {
     setLimitStocksModal({ sector_name: sectorName, title })
@@ -97,12 +116,14 @@ const MarketAttackPage = () => {
 
   const handleRowClick = (record) => {
     const netScore = record.net_score || record.netScore || 0
-    setSelectedSector({ name: record.sector_name || record.sectorName, isRetreat: netScore < 0 })
+    const name = record.sector_name || record.sectorName
+    setSelectedSector({ name, isRetreat: netScore < 0 })
+    setTrendSector(name)
   }
 
   const { data: trendData } = useGetSectorAttackTrendQuery(
-    { sector_name: selectedSector?.name || (attackList.length > 0 ? attackList[0].sector_name : '') },
-    { skip: !selectedSector && attackList.length === 0 }
+    { sector_name: trendSector || (attackList.length > 0 ? attackList[0].sector_name : '') },
+    { skip: !trendSector && attackList.length === 0 }
   )
 
   const temperature = Math.min(summary.total_new_stocks, 100)
@@ -142,12 +163,19 @@ const MarketAttackPage = () => {
           >
             <Row gutter={24} align="middle">
               <Col span={6}>
-                <Statistic
-                  title={<Text style={{ color: 'rgba(255,255,255,0.45)' }}>全场量能异动个股</Text>}
-                  value={summary.total_new_stocks || 0}
-                  valueStyle={{ color: '#fff', fontSize: 28, fontWeight: 'bold' }}
-                  suffix={<Text style={{ color: 'rgba(255,255,255,0.45)', fontSize: 14 }}>只</Text>}
-                />
+                <div
+                  onClick={() => setAllStocksModal(true)}
+                  style={{ cursor: 'pointer' }}
+                  title="点击查看全部量能异动个股"
+                >
+                  <Statistic
+                    title={<Text style={{ color: 'rgba(255,255,255,0.45)' }}>全场量能异动个股</Text>}
+                    value={summary.total_new_stocks || 0}
+                    valueStyle={{ color: '#fff', fontSize: 28, fontWeight: 'bold', textDecoration: 'underline' }}
+                    suffix={<Text style={{ color: 'rgba(255,255,255,0.45)', fontSize: 14 }}>只</Text>}
+                  />
+                  <div style={{ fontSize: 10, color: '#8c8c8c', marginTop: 2 }}>🔍 点击查看全部</div>
+                </div>
               </Col>
               <Col span={6}>
                 <div
@@ -190,7 +218,7 @@ const MarketAttackPage = () => {
 
           {/* Top sectors by limit-up / broken / limit-down */}
           <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-            <Col xs={24} md={8}>
+            <Col xs={24} md={6}>
               <Card size="small" title={<span style={{ color: '#e84749' }}>🔥 涨停最多板块</span>}
                 styles={{ header: { borderBottom: '1px solid #21262d', background: 'rgba(232,71,73,0.04)' } }}>
                 {[...(limitSummary?.limit_up || [])]
@@ -205,7 +233,27 @@ const MarketAttackPage = () => {
                 {(!limitSummary?.limit_up || limitSummary.limit_up.length === 0) && <span style={{ color: '#8c8c8c' }}>--</span>}
               </Card>
             </Col>
-            <Col xs={24} md={8}>
+            <Col xs={24} md={6}>
+              <Card size="small" title={<span style={{ color: '#b37feb' }}>📈 板块放量</span>}
+                onClick={() => setSectorVolumeModal(true)}
+                hoverable
+                styles={{ header: { borderBottom: '1px solid #21262d', background: 'rgba(179,127,235,0.04)' } }}>
+                {[...(sectorVolume?.sectors || [])].slice(0, 2).map((s, i) => (
+                  <div key={s.sector_name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', borderBottom: i === 0 ? '1px solid #21262d' : 'none' }}>
+                    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <Tag color={i === 0 ? 'purple' : 'default'} style={{ marginRight: 8 }}>#{i + 1}</Tag>
+                      <span title={`今日成交额 ${(s.amount_today / 1e8).toFixed(1)}亿 · 20日均额 ${(s.amount_ma20 / 1e8).toFixed(1)}亿`} style={{ textDecoration: 'underline' }}>{s.sector_name}</span>
+                    </span>
+                    <b style={{ color: arColor(s.ar), flexShrink: 0, marginLeft: 8 }}>{s.ar?.toFixed(2)}×</b>
+                  </div>
+                ))}
+                {(!sectorVolume?.sectors || sectorVolume.sectors.length === 0) && <span style={{ color: '#8c8c8c' }}>--</span>}
+                <div style={{ fontSize: 10, color: '#8c8c8c', marginTop: 4, textAlign: 'center' }}>
+                  🔍 点击查看全部放量板块（AR &gt; 1.2）
+                </div>
+              </Card>
+            </Col>
+            <Col xs={24} md={6}>
               <Card size="small" title={<span style={{ color: '#fa8c16' }}>💥 炸板最多板块</span>}
                 styles={{ header: { borderBottom: '1px solid #21262d', background: 'rgba(250,140,22,0.04)' } }}>
                 {[...(limitSummary?.broken_limit || [])]
@@ -220,7 +268,7 @@ const MarketAttackPage = () => {
                 {(!limitSummary?.broken_limit || limitSummary.broken_limit.length === 0) && <span style={{ color: '#8c8c8c' }}>--</span>}
               </Card>
             </Col>
-            <Col xs={24} md={8}>
+            <Col xs={24} md={6}>
               <Card size="small" title={<span style={{ color: '#3f8600' }}>❄️ 跌停最多板块</span>}
                 styles={{ header: { borderBottom: '1px solid #21262d', background: 'rgba(63,134,0,0.04)' } }}>
                 {[...(limitSummary?.limit_down || [])]
@@ -434,7 +482,7 @@ const MarketAttackPage = () => {
                 <Col span={12}>
                   <AttackTrendChart
                     data={trendData?.trend || []}
-                    sectorName={selectedSector?.name || (attackList.length > 0 ? attackList[0].sector_name : '未选择')}
+                    sectorName={trendSector || (attackList.length > 0 ? attackList[0].sector_name : '未选择')}
                   />
                 </Col>
               </Row>
@@ -551,6 +599,67 @@ const MarketAttackPage = () => {
         )}
         {!attackSectorLoading && attackSectorDetail?.stocks?.length === 0 && (
           <Empty description="该板块暂无异动个股数据" />
+        )}
+      </Modal>
+      <Modal
+        title={`📊 全场量能异动个股（${allStocksData?.total ?? summary.total_new_stocks ?? 0}）`}
+        open={allStocksModal}
+        onCancel={() => setAllStocksModal(false)}
+        footer={null}
+        width={920}
+      >
+        {allStocksLoading && <Spin style={{ display: 'block', margin: '20px auto' }} />}
+        {!allStocksLoading && allStocksData?.stocks?.length > 0 && (
+          <Table
+            dataSource={allStocksData.stocks}
+            rowKey="symbol"
+            size="small"
+            pagination={{ pageSize: 15, showSizeChanger: false, size: 'small', hideOnSinglePage: true }}
+            columns={[
+              { title: '名称', dataIndex: 'name', key: 'name', width: 120, render: (v) => <span>{v || '--'}</span> },
+              { title: '代码', dataIndex: 'symbol', key: 'symbol', width: 90, render: (s) => <span style={{ color: '#58a6ff' }}>{s}</span> },
+              { title: '板块', dataIndex: 'sector_name', key: 'sector_name', width: 200, ellipsis: true, render: (v) => <span style={{ color: '#8b949e' }}>{v || '--'}</span> },
+              {
+                title: '类型', dataIndex: 'action_type', key: 'action_type', width: 64, align: 'center',
+                render: (v) => <Tag color={v === '进攻' ? 'red' : v === '撤退' ? 'green' : 'default'} style={{ margin: 0 }}>{v || '--'}</Tag>,
+              },
+              { title: '涨跌幅', dataIndex: 'pct_chg', key: 'pct_chg', width: 84, align: 'right', sorter: (a, b) => a.pct_chg - b.pct_chg, render: (v) => <span style={{ color: v >= 0 ? '#e84749' : '#3f8600', fontWeight: 600 }}>{v >= 0 ? '+' : ''}{v?.toFixed(2)}%</span> },
+              { title: '今日成交额', dataIndex: 'amount_today', key: 'amount_today', width: 100, align: 'right', sorter: (a, b) => a.amount_today - b.amount_today, render: (v) => `${(v / 1e8).toFixed(2)}亿` },
+              { title: '昨日成交额', dataIndex: 'amount_yesterday', key: 'amount_yesterday', width: 100, align: 'right', render: (v) => `${(v / 1e8).toFixed(2)}亿` },
+              { title: '成交额变化', dataIndex: 'amount_diff', key: 'amount_diff', width: 100, align: 'right', sorter: (a, b) => a.amount_diff - b.amount_diff, render: (v) => <span style={{ color: v >= 0 ? '#e84749' : '#3f8600' }}>{v >= 0 ? '+' : ''}{(v / 1e8).toFixed(2)}亿</span> },
+            ]}
+          />
+        )}
+        {!allStocksLoading && allStocksData?.stocks?.length === 0 && (
+          <Empty description="暂无异动个股数据" />
+        )}
+      </Modal>
+      <Modal
+        title={`📈 板块放量 · AR > 1.2（${sectorVolume?.sectors?.length ?? 0} 个板块）`}
+        open={sectorVolumeModal}
+        onCancel={() => setSectorVolumeModal(false)}
+        footer={null}
+        width={820}
+      >
+        {sectorVolume?.sectors?.length > 0 && (
+          <Table
+            dataSource={sectorVolume.sectors}
+            rowKey="sector_name"
+            size="small"
+            pagination={{ pageSize: 15, showSizeChanger: false, size: 'small', hideOnSinglePage: true }}
+            columns={[
+              { title: '#', dataIndex: 'rank', key: 'rank', width: 46, align: 'center', render: (_, __, i) => <span style={{ color: '#8b949e' }}>{i + 1}</span> },
+              { title: '板块', dataIndex: 'sector_name', key: 'sector_name', width: 150, render: (v) => <span style={{ color: '#c9d1d9' }}>{v}</span> },
+              { title: '成分股数', dataIndex: 'stock_count', key: 'stock_count', width: 80, align: 'right', render: (v) => <span style={{ color: '#8b949e' }}>{v}</span> },
+              { title: '20日内初次放量', dataIndex: 'is_first_blowup', key: 'is_first_blowup', width: 110, align: 'center', render: (v) => v ? <Tag color="volcano" style={{ margin: 0 }}>初次放量</Tag> : <span style={{ color: '#484f58' }}>—</span> },
+              { title: '今日成交额', dataIndex: 'amount_today', key: 'amount_today', width: 110, align: 'right', render: (v) => `${(v / 1e8).toFixed(1)}亿` },
+              { title: '20日均额', dataIndex: 'amount_ma20', key: 'amount_ma20', width: 110, align: 'right', render: (v) => `${(v / 1e8).toFixed(1)}亿` },
+              { title: 'AR', dataIndex: 'ar', key: 'ar', width: 90, align: 'right', sorter: (a, b) => a.ar - b.ar, defaultSortOrder: 'descend', render: (v) => <b style={{ color: arColor(v) }}>{v?.toFixed(2)}×</b> },
+            ]}
+          />
+        )}
+        {(!sectorVolume?.sectors || sectorVolume.sectors.length === 0) && (
+          <Empty description="今日暂无 AR > 1.1 的放量板块" />
         )}
       </Modal>
     </div>

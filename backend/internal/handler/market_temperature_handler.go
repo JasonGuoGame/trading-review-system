@@ -3,6 +3,7 @@ package handler
 import (
 	"log"
 	"net/http"
+	"strconv"
 
 	"trading-review-system/backend/internal/dto"
 	"trading-review-system/backend/internal/service"
@@ -31,7 +32,14 @@ func (h *MarketTemperatureHandler) GetLatestDate(c *gin.Context) {
 // GetMarketTemperature returns the full market-temperature payload.
 func (h *MarketTemperatureHandler) GetMarketTemperature(c *gin.Context) {
 	tradeDate := c.Query("trade_date")
-	data, err := h.service.GetMarketTemperature(tradeDate)
+	// trendDays: >0 = last N trading days, <=0 = all trading days (up to trade_date).
+	trendDays := 30
+	if d := c.Query("days"); d != "" {
+		if n, err := strconv.Atoi(d); err == nil {
+			trendDays = n
+		}
+	}
+	data, err := h.service.GetMarketTemperature(tradeDate, trendDays)
 	if err != nil {
 		log.Printf("[market-temperature] error: %v", err)
 		c.JSON(http.StatusInternalServerError, dto.APIResponse{Code: 500, Message: err.Error()})

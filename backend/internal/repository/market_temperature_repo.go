@@ -163,6 +163,24 @@ func (r *MarketTemperatureRepository) GetRecentTradeDatesUpTo(tradeDate string, 
 	return dates, nil
 }
 
+// GetAllTradeDatesUpTo returns every distinct trade date from stk_factors on or
+// before the given date, in ascending order (oldest first).
+func (r *MarketTemperatureRepository) GetAllTradeDatesUpTo(tradeDate string) ([]string, error) {
+	var dates []string
+	err := r.quantDb.Raw(`
+		SELECT DISTINCT trade_date FROM stk_factors
+		WHERE trade_date <= ?
+		ORDER BY trade_date ASC
+	`, tradeDate).Scan(&dates).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range dates {
+		dates[i] = normalizeDate(dates[i])
+	}
+	return dates, nil
+}
+
 // GetSectorRSISeries returns date → symbol → f_rsi_14 for a set of dates. It
 // returns every stock (not just one sector's members) so the service can filter
 // by member symbols in Go — sidestepping any symbol-collation mismatch between

@@ -71,6 +71,35 @@ func (r *MarketAttackRepository) GetSectorStockAmounts(date, sectorName string) 
 	return result, nil
 }
 
+// GetAllStockAmounts returns today/yesterday trading amounts for every stock in
+// the attack log on the given date, read from quant_db.stk_daily_kline.
+func (r *MarketAttackRepository) GetAllStockAmounts(date string) (map[string]KlineAmountRow, error) {
+	sql := `
+		SELECT l.symbol,
+			COALESCE(k.amount, 0) AS amount_today,
+			COALESCE(prev.amount, 0) AS amount_yesterday
+		FROM stk_market_attack_log l
+		LEFT JOIN quant_db.stk_daily_kline k
+			ON k.symbol COLLATE utf8mb4_unicode_ci = l.symbol COLLATE utf8mb4_unicode_ci
+		   AND k.trade_date = l.trade_date
+		LEFT JOIN quant_db.stk_daily_kline prev
+			ON prev.symbol COLLATE utf8mb4_unicode_ci = l.symbol COLLATE utf8mb4_unicode_ci
+		   AND prev.trade_date = (
+				SELECT MAX(trade_date) FROM quant_db.stk_daily_kline WHERE trade_date < ?
+		   )
+		WHERE l.trade_date = ?
+	`
+	var rows []KlineAmountRow
+	if err := r.db.Raw(sql, date, date).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	result := make(map[string]KlineAmountRow, len(rows))
+	for _, row := range rows {
+		result[row.Symbol] = row
+	}
+	return result, nil
+}
+
 // TopVolumeRow is a raw scan row for the top-volume query.
 type TopVolumeRow struct {
 	Symbol       string  `gorm:"column:symbol"`
@@ -315,4 +344,79 @@ func (r *MarketAttackRepository) GetLimitStocksBySector(tradeDate, sectorName, e
 type SectorCount struct {
 	SectorName string `gorm:"column:sector_name"`
 	Count      int    `gorm:"column:cnt"`
+}
+
+// SectorVolumeRow is a raw scan row for the sector volume-expansion (AR) ranking.
+type SectorVolumeRow struct {
+	SectorName    string  `gorm:"column:sector_name"`
+	AmountToday   float64 `gorm:"column:amount_today"`
+	AmountMA20    float64 `gorm:"column:amount_ma20"`
+	StockCount    int     `gorm:"column:stock_cnt"`
+	AR            float64 `gorm:"column:ar"`
+	IsFirstBlowup int     `gorm:"column:is_first_blowup"`
+}
+
+// GetSectorVolumeRanking returns sectors whose AR (= today's turnover ÷ the
+// previous 20 trading days' average turnover) exceeds the expansion threshold.
+// Sector turnover is summed from quant_db.stk_daily_kline via
+// quant_db.stock_sector_relation; only sectors with more than 10 constituent
+// stocks are considered. is_first_blowup marks sectors that had no prior
+// AR-above-threshold day in the previous 20 trading days (20日内初次放量).
+func (r *MarketAttackRepository) GetSectorVolumeRanking(tradeDate string, limit int) ([]SectorVolumeRow, error) {
+	sql := `
+		WITH dates AS (
+			SELECT trade_date, ROW_NUMBER() OVER (ORDER BY trade_date DESC) AS rn
+			FROM (SELECT DISTINCT trade_date FROM quant_db.stk_daily_kline WHERE trade_date <= ?) d
+		),
+		sector_daily AS (
+			SELECT d.rn,
+			       REPLACE(REPLACE(r.sector_name,'概念-',''),'行业-','') AS sector_name,
+			       k.trade_date,
+			       SUM(k.amount) AS sector_amount,
+			       COUNT(DISTINCT k.symbol) AS stock_cnt
+			FROM quant_db.stk_daily_kline k
+			JOIN quant_db.stock_sector_relation r
+				ON k.symbol COLLATE utf8mb4_unicode_ci = r.symbol COLLATE utf8mb4_unicode_ci
+			JOIN dates d ON k.trade_date = d.trade_date
+			WHERE d.rn BETWEEN 1 AND 41
+			  AND k.symbol NOT IN ('000001.SH','399001.SZ','399006.SZ','000300.SH','000852.SH')
+			GROUP BY d.rn, REPLACE(REPLACE(r.sector_name,'概念-',''),'行业-',''), k.trade_date
+		),
+		ar_series AS (
+			SELECT sector_name, rn, sector_amount, stock_cnt,
+			       AVG(sector_amount) OVER (
+			           PARTITION BY sector_name ORDER BY trade_date
+			           ROWS BETWEEN 20 PRECEDING AND 1 PRECEDING
+			       ) AS ma20
+			FROM sector_daily
+		),
+		with_ar AS (
+			SELECT sector_name, rn, sector_amount, stock_cnt, ma20,
+			       sector_amount / NULLIF(ma20, 0) AS ar
+			FROM ar_series
+		)
+		SELECT t.sector_name,
+		       t.sector_amount AS amount_today,
+		       t.ma20 AS amount_ma20,
+		       t.stock_cnt,
+		       t.ar,
+		       CASE WHEN p.prior_blowups IS NULL THEN 1 ELSE 0 END AS is_first_blowup
+		FROM with_ar t
+		LEFT JOIN (
+			SELECT sector_name, COUNT(*) AS prior_blowups
+			FROM with_ar
+			WHERE rn BETWEEN 2 AND 21 AND ar > 1.2
+			GROUP BY sector_name
+		) p ON t.sector_name = p.sector_name
+		WHERE t.rn = 1
+		  AND t.ar > 1.2
+		  AND t.stock_cnt > 10
+		ORDER BY t.ar DESC
+		LIMIT ?
+	`
+	var rows []SectorVolumeRow
+	if err := r.db.Raw(sql, tradeDate, limit).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
 }

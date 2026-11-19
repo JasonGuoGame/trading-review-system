@@ -61,6 +61,23 @@ func (h *MarketAttackHandler) GetSectorDetail(c *gin.Context) {
 	})
 }
 
+func (h *MarketAttackHandler) GetAllAnomalyStocks(c *gin.Context) {
+	date := c.Query("trade_date")
+	res, err := h.service.GetAllAnomalyStocks(date)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.APIResponse{
+			Code:    http.StatusInternalServerError,
+			Message: "Failed to fetch anomaly stocks: " + err.Error(),
+		})
+		return
+	}
+	c.JSON(http.StatusOK, dto.APIResponse{
+		Code:    http.StatusOK,
+		Message: "Success",
+		Data:    res,
+	})
+}
+
 func (h *MarketAttackHandler) GetSectorTrend(c *gin.Context) {
 	name := c.Query("sector_name")
 	if name == "" {
@@ -106,6 +123,17 @@ func (h *MarketAttackHandler) GetTopVolume(c *gin.Context) {
 func (h *MarketAttackHandler) GetLimitSummary(c *gin.Context) {
 	tradeDate := c.Query("trade_date")
 	data, err := h.service.GetLimitSummary(tradeDate)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.APIResponse{Code: 500, Message: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, dto.APIResponse{Code: 200, Message: "OK", Data: data})
+}
+
+// GetSectorVolumeRanking returns top sectors by today's AR (板块放量).
+func (h *MarketAttackHandler) GetSectorVolumeRanking(c *gin.Context) {
+	tradeDate := c.Query("trade_date")
+	data, err := h.service.GetSectorVolumeRanking(tradeDate)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.APIResponse{Code: 500, Message: err.Error()})
 		return

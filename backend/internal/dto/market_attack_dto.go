@@ -9,31 +9,31 @@ type MarketAttackTopItem struct {
 	SectorName      string  `json:"sector_name"`
 	NewStockCount   int     `json:"new_stock_count"`
 	NewTotalAmount  float64 `json:"new_total_amount"`
-	AttackScore      float64 `json:"attack_score"`
-	RetreatScore     float64 `json:"retreat_score"`
-	NetScore         float64 `json:"net_score"`
-	LeaderStock      string  `json:"leader_stock"`
-	LeaderPct        float64 `json:"leader_pct"`
-	LeaderIsLimitUp  bool    `json:"leader_is_limitup"`
-	Trend            string  `json:"trend"` // 启动/主升/高潮/分歧/退潮
-	AttackCount      int     `json:"attack_count"`
-	RetreatCount     int     `json:"retreat_count"`
-	AttackAmount     float64 `json:"attack_amount"`
-	RetreatAmount    float64 `json:"retreat_amount"`
-	LimitUpCount     int     `json:"limit_up_count"`
-	LimitDownCount   int     `json:"limit_down_count"`
-	AttackRatio      float64 `json:"attack_ratio"`
+	AttackScore     float64 `json:"attack_score"`
+	RetreatScore    float64 `json:"retreat_score"`
+	NetScore        float64 `json:"net_score"`
+	LeaderStock     string  `json:"leader_stock"`
+	LeaderPct       float64 `json:"leader_pct"`
+	LeaderIsLimitUp bool    `json:"leader_is_limitup"`
+	Trend           string  `json:"trend"` // 启动/主升/高潮/分歧/退潮
+	AttackCount     int     `json:"attack_count"`
+	RetreatCount    int     `json:"retreat_count"`
+	AttackAmount    float64 `json:"attack_amount"`
+	RetreatAmount   float64 `json:"retreat_amount"`
+	LimitUpCount    int     `json:"limit_up_count"`
+	LimitDownCount  int     `json:"limit_down_count"`
+	AttackRatio     float64 `json:"attack_ratio"`
 }
 
 type MarketAttackSummary struct {
-	TotalNewStocks   int     `json:"total_new_stocks"`
-	TopAttackSector  string  `json:"top_attack_sector"`
-	MaxAttackAmount  float64 `json:"max_attack_amount"`
+	TotalNewStocks    int     `json:"total_new_stocks"`
+	TopAttackSector   string  `json:"top_attack_sector"`
+	MaxAttackAmount   float64 `json:"max_attack_amount"`
 	ActiveSectorCount int     `json:"active_sector_count"`
 }
 
 type MarketAttackTopResponse struct {
-	Summary         MarketAttackSummary    `json:"summary"`
+	Summary         MarketAttackSummary   `json:"summary"`
 	AttackList      []MarketAttackTopItem `json:"attack_list"`
 	RetreatList     []MarketAttackTopItem `json:"retreat_list"`
 	LeaderHierarchy []LeaderHierarchyItem `json:"leader_hierarchy"`
@@ -54,6 +54,26 @@ type AttackStockDetail struct {
 type SectorAttackDetail struct {
 	SectorName string              `json:"sector_name"`
 	Stocks     []AttackStockDetail `json:"stocks"`
+}
+
+// AllAnomalyStockDetail is one deduped stock across all volume-anomaly sectors.
+type AllAnomalyStockDetail struct {
+	Symbol          string  `json:"symbol"`
+	Name            string  `json:"name"`
+	SectorName      string  `json:"sector_name"`
+	AmountYesterday float64 `json:"amount_yesterday"`
+	AmountToday     float64 `json:"amount_today"`
+	AmountDiff      float64 `json:"amount_diff"`
+	PctChg          float64 `json:"pct_chg"`
+	ClosePos        float64 `json:"close_pos"`
+	ActionType      string  `json:"action_type"`
+}
+
+// AllAnomalyStocksResponse is the full market-wide volume-anomaly stock list.
+type AllAnomalyStocksResponse struct {
+	TradeDate string                  `json:"trade_date"`
+	Total     int                     `json:"total"`
+	Stocks    []AllAnomalyStockDetail `json:"stocks"`
 }
 
 type AttackTrendItem struct {
@@ -88,9 +108,9 @@ type TopConceptItem struct {
 
 // TopVolumeResponse is the API response for top-volume stocks.
 type TopVolumeResponse struct {
-	TradeDate    string           `json:"trade_date"`
-	Stocks       []TopVolumeStock `json:"stocks"`
-	TopConcepts  []TopConceptItem `json:"top_concepts"`
+	TradeDate     string           `json:"trade_date"`
+	Stocks        []TopVolumeStock `json:"stocks"`
+	TopConcepts   []TopConceptItem `json:"top_concepts"`
 	TopIndustries []TopConceptItem `json:"top_industries"`
 }
 
@@ -123,4 +143,20 @@ type LimitStocksResponse struct {
 	SectorName string           `json:"sector_name"`
 	EventType  string           `json:"event_type"`
 	Stocks     []LimitStockItem `json:"stocks"`
+}
+
+// SectorVolumeItem is one sector in the volume-expansion (AR) ranking.
+type SectorVolumeItem struct {
+	SectorName    string  `json:"sector_name"`
+	AmountToday   float64 `json:"amount_today"`    // 当日板块成交额（元）
+	AmountMA20    float64 `json:"amount_ma20"`     // 前20交易日板块成交额均值（不含当日，元）
+	AR            float64 `json:"ar"`              // AR = AmountToday / AmountMA20
+	StockCount    int     `json:"stock_count"`     // 当日成分股数量
+	IsFirstBlowup bool    `json:"is_first_blowup"` // 20日内是否初次放量
+}
+
+// SectorVolumeResponse is the API response for the 板块放量 ranking.
+type SectorVolumeResponse struct {
+	TradeDate string             `json:"trade_date"`
+	Sectors   []SectorVolumeItem `json:"sectors"`
 }

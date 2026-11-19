@@ -130,10 +130,12 @@ func Setup(handlers *handler.Handlers, mw *middleware.Middleware) *gin.Engine {
 		{
 			marketAttack.GET("/top", handlers.MarketAttack.GetTopAttacks)
 			marketAttack.GET("/sector/:name", handlers.MarketAttack.GetSectorDetail)
+			marketAttack.GET("/stocks", handlers.MarketAttack.GetAllAnomalyStocks)
 			marketAttack.GET("/trend", handlers.MarketAttack.GetSectorTrend)
 		marketAttack.GET("/top-volume", handlers.MarketAttack.GetTopVolume)
 		marketAttack.GET("/limit-summary", handlers.MarketAttack.GetLimitSummary)
 		marketAttack.GET("/limit-stocks", handlers.MarketAttack.GetLimitStocks)
+		marketAttack.GET("/sector-volume", handlers.MarketAttack.GetSectorVolumeRanking)
 	}
 
 	// RAG AI Analysis

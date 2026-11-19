@@ -1,4 +1,4 @@
-import { Card, Col, DatePicker, Empty, Input, Modal, Row, Spin, Table, Tag, Typography } from 'antd';
+import { Card, Col, DatePicker, Empty, Input, Modal, Row, Segmented, Spin, Table, Tag, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -107,6 +107,7 @@ const DistributionBars = ({ distribution }) => {
 
 const MarketTemperaturePage = () => {
   const [selectedDate, setSelectedDate] = useState(null);
+  const [trendDays, setTrendDays] = useState(30); // 30 / 60 / 0(=全部)
   const { data: latestDate } = useGetMarketTemperatureLatestDateQuery();
 
   useEffect(() => {
@@ -117,7 +118,7 @@ const MarketTemperaturePage = () => {
 
   const selectedDateStr = selectedDate ? selectedDate.format('YYYY-MM-DD') : undefined;
   const { data, isLoading, isFetching } = useGetMarketTemperatureQuery(
-    { trade_date: selectedDateStr },
+    { trade_date: selectedDateStr, days: trendDays },
     { skip: !selectedDateStr },
   );
 
@@ -252,7 +253,19 @@ const MarketTemperaturePage = () => {
 
           {/* 趋势图 */}
           <Card style={{ background: '#141414', border: '1px solid #30363d', borderRadius: 10, marginBottom: 16 }} styles={{ body: { padding: '16px 20px' } }}>
-            <Text strong style={{ color: '#fff', fontSize: 15, display: 'block', marginBottom: 12 }}>市场温度趋势（平均 RSI · 中位数 RSI）</Text>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 12, flexWrap: 'wrap' }}>
+              <Text strong style={{ color: '#fff', fontSize: 15 }}>市场温度趋势（平均 RSI · 中位数 RSI）</Text>
+              <Segmented
+                size="small"
+                value={trendDays}
+                onChange={(v) => setTrendDays(v)}
+                options={[
+                  { label: '30 日', value: 30 },
+                  { label: '60 日', value: 60 },
+                  { label: '全部', value: 0 },
+                ]}
+              />
+            </div>
             {trend.length > 0 ? (
               <ResponsiveContainer width="100%" height={280}>
                 <LineChart data={trend} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>

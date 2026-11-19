@@ -39,10 +39,10 @@ func rsiStatus(avg float64) string {
 
 // rsiDist holds the 4-bucket RSI distribution (each a percentage 0-100).
 type rsiDist struct {
-	lt30   float64 // RSI < 30
+	lt30    float64 // RSI < 30
 	b30to50 float64 // 30 <= RSI <= 50
 	b50to70 float64 // 50 <  RSI <= 70
-	gt70   float64 // RSI > 70
+	gt70    float64 // RSI > 70
 }
 
 func computeDistribution(values []float64) rsiDist {
@@ -106,8 +106,10 @@ func valuesFromMap(m map[string]float64) []float64 {
 }
 
 // GetMarketTemperature builds the full market-temperature payload for a trade
-// date (defaults to the latest fund-flow date when empty).
-func (s *MarketTemperatureService) GetMarketTemperature(tradeDate string) (*dto.MarketTemperatureResponse, error) {
+// date (defaults to the latest fund-flow date when empty). trendDays controls the
+// trend chart window: >0 = last N trading days up to the selected date, <=0 = all
+// trading days up to the selected date.
+func (s *MarketTemperatureService) GetMarketTemperature(tradeDate string, trendDays int) (*dto.MarketTemperatureResponse, error) {
 	if tradeDate == "" {
 		latest, err := s.repo.GetLatestTradeDate()
 		if err != nil {
@@ -191,8 +193,14 @@ func (s *MarketTemperatureService) GetMarketTemperature(tradeDate string) (*dto.
 		market.DiffusionPct = market.RsiGt50Pct - market.PrevGt50Pct
 	}
 
-	// 5. Market trend over the last 20 trading days (avg + median).
-	dates, err := s.repo.GetRecentTradeDates(20)
+	// 5. Market trend over the selected window (30/60/all trading days),
+	// anchored to the selected trade date.
+	var dates []string
+	if trendDays <= 0 {
+		dates, err = s.repo.GetAllTradeDatesUpTo(tradeDate)
+	} else {
+		dates, err = s.repo.GetRecentTradeDatesUpTo(tradeDate, trendDays)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -207,9 +215,9 @@ func (s *MarketTemperatureService) GetMarketTemperature(tradeDate string) (*dto.
 			continue
 		}
 		trend = append(trend, dto.MarketTemperatureTrend{
-			TradeDate:  d,
-			AvgRSI:     avgRSI(vals),
-			MedianRSI:  medianRSI(vals),
+			TradeDate: d,
+			AvgRSI:    avgRSI(vals),
+			MedianRSI: medianRSI(vals),
 		})
 	}
 
