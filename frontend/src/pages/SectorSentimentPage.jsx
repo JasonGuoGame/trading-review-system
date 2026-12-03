@@ -26,6 +26,7 @@ import {
   Progress,
   Radio,
   Row,
+  Select,
   Spin,
   Statistic,
   Switch,
@@ -34,7 +35,7 @@ import {
   Tooltip,
 } from 'antd'
 import dayjs from 'dayjs'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bar,
   BarChart,
@@ -43,11 +44,13 @@ import {
   Line,
   LineChart,
   Tooltip as ReTooltip,
+  ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
   XAxis, YAxis,
 } from 'recharts'
 import {
+  useGetAmountRatioDriftQuery,
   useGetClimbingSectorsQuery,
   useGetConcentrationQuery,
   useGetConsistentStrengthQuery,
@@ -1136,6 +1139,199 @@ function ConcentrationPanel({ data, tradeDate }) {
   )
 }
 
+// ------ 成交额占比分位数漂移 (amount_ratio quantile drift) ------
+
+const AR_DRIFT_PALETTE = ['#1677ff', '#faad14', '#b37feb', '#13c2c2', '#ff4d4f', '#52c41a', '#fa541c', '#2f54eb']
+
+const fmtYuan = (v) => {
+  if (v == null || !isFinite(v)) return '--'
+  const abs = Math.abs(v)
+  if (abs >= 1e12) return `${(v / 1e12).toFixed(2)}万亿`
+  if (abs >= 1e8) return `${(v / 1e8).toFixed(2)}亿`
+  if (abs >= 1e4) return `${(v / 1e4).toFixed(1)}万`
+  return v.toFixed(0)
+}
+
+function AmountRatioDriftPanel({ queryDate, selectedSectors, onAdd, onRemove }) {
+  const { data: sectorList } = useGetSectorNamesQuery()
+  const sectors = sectorList?.sectors || []
+  const [window, setWindow] = useState(60)
+
+  const { data: driftData, isFetching } = useGetAmountRatioDriftQuery(
+    { sectors: selectedSectors, trade_date: queryDate },
+    { skip: !queryDate || selectedSectors.length === 0 },
+  )
+
+  // Merge every sector's series into a date-keyed table for the chart.
+  const { chartData, series, divDots } = useMemo(() => {
+    const map = new Map()
+    const names = []
+    for (const sec of driftData?.sectors || []) {
+      names.push(sec.sector_name)
+      for (const p of sec.points || []) {
+        if (!map.has(p.trade_date)) map.set(p.trade_date, { trade_date: p.trade_date })
+        const row = map.get(p.trade_date)
+        row[sec.sector_name] = p[`pct${window}`] ?? null
+        row[`${sec.sector_name}__sector_amount`] = p.sector_amount
+        row[`${sec.sector_name}__pct_change`] = p.pct_change
+        row[`${sec.sector_name}__price_trend_10d`] = p.price_trend_10d
+        row[`${sec.sector_name}__ar_delta_10d`] = p.ar_delta_10d
+        row[`${sec.sector_name}__amount_ratio`] = p.amount_ratio
+        row[`${sec.sector_name}__div`] = p.divergence
+        row.__market_amount = p.market_amount
+      }
+    }
+    let data = [...map.values()].sort((a, b) => (a.trade_date < b.trade_date ? -1 : 1))
+    // Drop the leading warm-up days (where the trailing window has no value yet)
+    // so the line always starts at the left edge instead of mid-chart.
+    let firstValid = data.findIndex((row) => names.some((n) => row[n] != null))
+    if (firstValid < 0) firstValid = 0
+    data = data.slice(firstValid)
+    // Collect divergence markers (量价背离) on the trimmed date range.
+    const dots = []
+    for (const row of data) {
+      for (const n of names) {
+        const d = row[`${n}__div`]
+        if (d && row[n] != null) dots.push({ x: row.trade_date, y: row[n], type: d, sector: n })
+      }
+    }
+    return { chartData: data, series: names, divDots: dots }
+  }, [driftData, window])
+
+  const renderTooltip = ({ active, payload, label }) => {
+    if (!active || !payload?.length) return null
+    const row = payload[0].payload || {}
+    return (
+      <div style={{ background: '#131a26', border: '1px solid #1e293b', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
+        <div style={{ color: '#c9d1d9', marginBottom: 2 }}>{label}</div>
+        <div style={{ color: '#8c8c8c', marginBottom: 6 }}>大盘成交额：{fmtYuan(row.__market_amount)}</div>
+        {payload.map((entry) => {
+          const chg = row[`${entry.name}__pct_change`]
+          const pt10 = row[`${entry.name}__price_trend_10d`]
+          const ar10 = row[`${entry.name}__ar_delta_10d`]
+          const arPct = row[`${entry.name}__amount_ratio`]
+          const div = row[`${entry.name}__div`]
+          return (
+            <div key={entry.dataKey} style={{ marginBottom: 4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#c9d1d9' }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: entry.color, display: 'inline-block' }} />
+                <span>{entry.name}</span>
+                <span style={{ marginLeft: 6, color: entry.color, fontWeight: 500 }}>
+                  分位 {entry.value == null ? '--' : `${Number(entry.value).toFixed(1)}%`}
+                </span>
+                <span style={{ color: '#c9d1d9' }}>占比 {arPct == null ? '--' : `${Number(arPct).toFixed(2)}%`}</span>
+                <span style={{ marginLeft: 'auto', color: '#8c8c8c' }}>{fmtYuan(row[`${entry.name}__sector_amount`])}</span>
+              </div>
+              <div style={{ fontSize: 11, color: '#8c8c8c', marginLeft: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span>当日 <span style={{ color: chg >= 0 ? '#ff4d4f' : '#52c41a' }}>{chg == null ? '--' : `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`}</span></span>
+                <span>10日 <span style={{ color: pt10 >= 0 ? '#ff4d4f' : '#52c41a' }}>{pt10 == null ? '--' : `${pt10 > 0 ? '+' : ''}${pt10.toFixed(2)}%`}</span></span>
+                <span>占比Δ <span style={{ color: ar10 >= 0 ? '#ff4d4f' : '#52c41a' }}>{ar10 == null ? '--' : `${ar10 > 0 ? '+' : ''}${ar10.toFixed(2)}pp`}</span></span>
+                {div === 'top' && <span style={{ color: '#ff4d4f', fontWeight: 600 }}>▲ 顶背离</span>}
+                {div === 'bottom' && <span style={{ color: '#52c41a', fontWeight: 600 }}>▼ 底背离</span>}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
+  return (
+    <Card
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={
+        <span>
+          <ThunderboltOutlined style={{ marginRight: 8, color: '#13c2c2' }} />
+          成交额占比分位数漂移
+          <span style={{ fontSize: 12, color: '#8c8c8c', marginLeft: 8, fontWeight: 400 }}>
+            板块成交额占全市场比例的 30/60/180 日分位数 — 数值越高代表吸金强度越极端,这个指标用来预测见顶，天量见天价，天量滞涨
+          </span>
+        </span>
+      }
+      styles={{ header: { borderBottom: '1px solid #21262d', background: 'rgba(19,194,194,0.05)' } }}
+    >
+      <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <span style={{ color: '#c9d1d9', fontWeight: 500, whiteSpace: 'nowrap' }}>添加板块：</span>
+        <Select
+          showSearch
+          value={null}
+          placeholder="搜索板块名称..."
+          style={{ width: 220 }}
+          onChange={onAdd}
+          filterOption={(input, option) => (option?.label ?? '').includes(input)}
+          options={sectors.map((s) => ({ value: s, label: s }))}
+        />
+        <Radio.Group value={window} onChange={(e) => setWindow(e.target.value)} size="small" optionType="button" buttonStyle="solid">
+          <Radio.Button value={30}>30日</Radio.Button>
+          <Radio.Button value={60}>60日</Radio.Button>
+          <Radio.Button value={180}>180日</Radio.Button>
+        </Radio.Group>
+        {isFetching && <Spin size="small" />}
+      </div>
+
+      <div style={{ marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {series.map((name, i) => (
+          <Tag
+            key={name}
+            closable
+            onClose={() => onRemove(name)}
+            color={AR_DRIFT_PALETTE[i % AR_DRIFT_PALETTE.length]}
+            style={{ marginRight: 0 }}
+          >
+            {name}
+          </Tag>
+        ))}
+      </div>
+
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, color: '#8c8c8c', marginBottom: 8 }}>
+        <span><span style={{ color: '#ff4d4f', fontWeight: 600 }}>●</span> 顶背离(10日)：占比升、价跌</span>
+        <span><span style={{ color: '#52c41a', fontWeight: 600 }}>●</span> 底背离(10日)：占比降、价涨</span>
+      </div>
+
+      {!isFetching && chartData.length === 0 ? (
+        <Empty description="请添加板块查看成交额占比分位数漂移" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+      ) : (
+        <ResponsiveContainer width="100%" height={300}>
+          <LineChart data={chartData} margin={{ top: 8, right: 16, bottom: 0, left: -12 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+            <XAxis dataKey="trade_date" stroke="#8c8c8c" tick={{ fill: '#8c8c8c', fontSize: 11 }} minTickGap={40} />
+            <YAxis domain={[0, 100]} stroke="#8c8c8c" tick={{ fill: '#8c8c8c', fontSize: 11 }} tickFormatter={(v) => `${v}%`} />
+            <ReTooltip content={renderTooltip} />
+            <ReferenceLine y={50} stroke="#8c8c8c" strokeDasharray="4 4" label={{ value: '中位 50%', fill: '#8c8c8c', fontSize: 10, position: 'insideTopLeft' }} />
+            <ReferenceLine y={90} stroke="#ff4d4f" strokeDasharray="4 4" label={{ value: '过热 90%', fill: '#ff4d4f', fontSize: 10, position: 'insideTopRight' }} />
+            <ReferenceLine y={10} stroke="#52c41a" strokeDasharray="4 4" label={{ value: '冷清 10%', fill: '#52c41a', fontSize: 10, position: 'insideBottomRight' }} />
+            {series.map((name, i) => (
+              <Line
+                key={name}
+                type="monotone"
+                dataKey={name}
+                name={name}
+                stroke={AR_DRIFT_PALETTE[i % AR_DRIFT_PALETTE.length]}
+                strokeWidth={2}
+                dot={false}
+                connectNulls
+                isAnimationActive={false}
+              />
+            ))}
+            {divDots.map((d, i) => (
+              <ReferenceDot
+                key={`${d.sector}-${d.x}-${i}`}
+                x={d.x}
+                y={d.y}
+                r={4}
+                fill={d.type === 'top' ? '#ff4d4f' : '#52c41a'}
+                stroke="#0b0f17"
+                strokeWidth={1}
+              />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
+      )}
+    </Card>
+  )
+}
+
 // ------ 板块排名漂移 ------
 
 function SectorDriftPanel() {
@@ -1851,6 +2047,22 @@ export default function SectorSentimentPage() {
   const topFallingScores = topFallingData?.scores || []
   const topFallingBreadths = topFallingData?.breadths || []
 
+  // 成交额占比分位数漂移图的板块列表 — 提升到页面级，让 Top-10 表格点击排名时
+  // 也能往漂移图里加板块。
+  const [driftSectors, setDriftSectors] = useState([])
+  const driftInitRef = useRef(false)
+  useEffect(() => {
+    if (!driftInitRef.current && topScores[0]?.sector_name) {
+      driftInitRef.current = true
+      setDriftSectors([topScores[0].sector_name])
+    }
+  }, [topScores])
+  const addDriftSector = (name) => {
+    if (!name) return
+    setDriftSectors((prev) => (prev.includes(name) ? prev : [...prev, name]))
+  }
+  const removeDriftSector = (name) => setDriftSectors((prev) => prev.filter((s) => s !== name))
+
   return (
     <div style={{ padding: '16px 20px' }}>
       {/* Page header */}
@@ -1915,6 +2127,9 @@ export default function SectorSentimentPage() {
         {divergenceLoading ? <CardLoading /> : <DivergencePanel divergence={divergence} />}
       </Card>
 
+      {/* 成交额占比分位数漂移 (amount_ratio quantile drift) */}
+      <AmountRatioDriftPanel queryDate={queryDate} selectedSectors={driftSectors} onAdd={addDriftSector} onRemove={removeDriftSector} />
+
       {/* Top-10 Leaderboards: Scores (Left) + Breadths (Right) */}
       {topSectorsLoading ? (
         <Card size="small" style={{ marginBottom: 16 }}>
@@ -1935,24 +2150,30 @@ export default function SectorSentimentPage() {
                   size="small"
                   pagination={{ pageSize: 10, showSizeChanger: false, size: 'small' }}
                   columns={[
-                    { title: '#', dataIndex: 'rank_pos', key: 'rank_pos', width: 40, align: 'center', render: (r) => <Tag color="purple">{r}</Tag> },
-                    { title: '板块', dataIndex: 'sector_name', key: 'sector_name', render: (name) => <DriftLink onClick={() => setDriftTarget({ sector_name: name, source: 'sector_score' })}>{name}</DriftLink> },
-                    { title: '龙头', dataIndex: 'top_stock', key: 'top_stock', width: 100, render: (v) => <span style={{ color: '#b37feb' }}>{v || '--'}</span> },
-                    { title: '总分', dataIndex: 'score', key: 'score', width: 60, align: 'right', render: (v, record) => (
-                      <Tooltip
-                        title={
-                          <div style={{ lineHeight: 1.9 }}>
-                            <div>💰 资金得分：<b>{record.money_score?.toFixed(1) ?? '--'}</b> / 30</div>
-                            <div>💎 赚钱效应得分：<b>{record.profit_score?.toFixed(1) ?? '--'}</b> / 30</div>
-                            <div>👑 龙头强度得分：<b>{record.leader_score?.toFixed(1) ?? '--'}</b> / 20</div>
-                            <div>⚔️ 攻击得分：<b>{record.attack_score?.toFixed(1) ?? '--'}</b> / 10</div>
-                            <div>🔁 持续性得分：<b>{record.continuity_score?.toFixed(1) ?? '--'}</b> / 10</div>
-                          </div>
-                        }
-                      >
-                        <span style={{ cursor: 'help' }}>{v?.toFixed(1)}</span>
+                    { title: '#', dataIndex: 'rank_pos', key: 'rank_pos', width: 40, align: 'center', render: (r, record) => (
+                      <Tooltip title="点击添加到成交额占比分位数漂移图">
+                        <Tag color="purple" style={{ cursor: 'pointer' }} onClick={() => addDriftSector(record.sector_name)}>{r}</Tag>
                       </Tooltip>
                     ) },
+                    { title: '板块', dataIndex: 'sector_name', key: 'sector_name', render: (name) => <DriftLink onClick={() => setDriftTarget({ sector_name: name, source: 'sector_score' })}>{name}</DriftLink> },
+                    { title: '龙头', dataIndex: 'top_stock', key: 'top_stock', width: 100, render: (v) => <span style={{ color: '#b37feb' }}>{v || '--'}</span> },
+                    {
+                      title: '总分', dataIndex: 'score', key: 'score', width: 60, align: 'right', render: (v, record) => (
+                        <Tooltip
+                          title={
+                            <div style={{ lineHeight: 1.9 }}>
+                              <div>💰 资金得分：<b>{record.money_score?.toFixed(1) ?? '--'}</b> / 30</div>
+                              <div>💎 赚钱效应得分：<b>{record.profit_score?.toFixed(1) ?? '--'}</b> / 30</div>
+                              <div>👑 龙头强度得分：<b>{record.leader_score?.toFixed(1) ?? '--'}</b> / 20</div>
+                              <div>⚔️ 攻击得分：<b>{record.attack_score?.toFixed(1) ?? '--'}</b> / 10</div>
+                              <div>🔁 持续性得分：<b>{record.continuity_score?.toFixed(1) ?? '--'}</b> / 10</div>
+                            </div>
+                          }
+                        >
+                          <span style={{ cursor: 'help' }}>{v?.toFixed(1)}</span>
+                        </Tooltip>
+                      )
+                    },
                     { title: '平均涨跌', dataIndex: 'avg_pct_change', key: 'avg_pct_change', width: 74, align: 'right', render: (v) => <span style={{ color: v >= 0 ? '#ff4d4f' : '#52c41a', fontWeight: 500 }}>{v > 0 ? '+' : ''}{v?.toFixed(2)}%</span> },
                   ]}
                 />
@@ -1972,10 +2193,31 @@ export default function SectorSentimentPage() {
                   size="small"
                   pagination={{ pageSize: 10, showSizeChanger: false, size: 'small' }}
                   columns={[
-                    { title: '#', dataIndex: 'rank_pos', key: 'rank_pos', width: 40, align: 'center', render: (r) => <Tag color="blue">{r}</Tag> },
+                    { title: '#', dataIndex: 'rank_pos', key: 'rank_pos', width: 40, align: 'center', render: (r, record) => (
+                      <Tooltip title="点击添加到成交额占比分位数漂移图">
+                        <Tag color="blue" style={{ cursor: 'pointer' }} onClick={() => addDriftSector(record.sector_name)}>{r}</Tag>
+                      </Tooltip>
+                    ) },
                     { title: '板块', dataIndex: 'sector_name', key: 'sector_name', render: (name) => <DriftLink onClick={() => setDriftTarget({ sector_name: name, source: 'sector_breadth' })}>{name}</DriftLink> },
                     { title: '龙头', dataIndex: 'top_stock', key: 'top_stock', width: 100, render: (v) => <span style={{ color: '#91caff' }}>{v || '--'}</span> },
                     { title: '红盘率', dataIndex: 'score', key: 'score', width: 60, align: 'right', render: (v) => `${v?.toFixed(1)}%` },
+                    {
+                      title: '金额占比分位',
+                      dataIndex: 'amount_ratio_quantile',
+                      key: 'amount_ratio_quantile',
+                      width: 125,
+                      align: 'right',
+                      sorter: (a, b) => (a.amount_ratio_quantile ?? -1) - (b.amount_ratio_quantile ?? -1),
+                      render: (v, record) => {
+                        if (v == null) return <span style={{ color: '#8c8c8c' }}>--</span>
+                        const color = v >= 90 ? '#ff4d4f' : v >= 75 ? '#faad14' : '#91caff'
+                        return (
+                          <Tooltip title={`成交额占全市场比例：${record.amount_ratio != null ? record.amount_ratio.toFixed(2) : '--'}%`}>
+                            <span style={{ color, fontWeight: 500, cursor: 'help' }}>{v.toFixed(1)}%</span>
+                          </Tooltip>
+                        )
+                      },
+                    },
                   ]}
                 />
               ) : <Empty description="暂无数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />}

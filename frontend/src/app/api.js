@@ -642,6 +642,10 @@ export const apiSlice = createApi({
       query: ({ sector_name, days = 30 }) => `/sector-sentiment/sector-drift?sector_name=${encodeURIComponent(sector_name)}&days=${days}`,
       transformResponse: (res) => res.data,
     }),
+    getAmountRatioDrift: builder.query({
+      query: ({ sectors = [], trade_date = '' }) => `/sector-sentiment/amount-ratio-drift?sectors=${encodeURIComponent(sectors.join(','))}&trade_date=${trade_date || ''}`,
+      transformResponse: (res) => res.data,
+    }),
     getIntradayDrift: builder.query({
       query: ({ sector_name, trade_date, source = 'sector_score' }) => `/sector-sentiment/intraday-drift?sector_name=${encodeURIComponent(sector_name)}&trade_date=${trade_date || ''}&source=${source}`,
       transformResponse: (res) => res.data,
@@ -732,6 +736,20 @@ export const apiSlice = createApi({
     }),
     getEtfDetail: builder.query({
       query: (params) => ({ url: '/etf/detail', params }),
+      transformResponse: (res) => res.data,
+    }),
+
+    // === Relative Rotation ===
+    getRelativeRotationLatestDate: builder.query({
+      query: () => '/relative-rotation/latest-date',
+      transformResponse: (res) => res.data,
+    }),
+    getRelativeRotation: builder.query({
+      query: (params) => ({ url: '/relative-rotation', params }),
+      transformResponse: (res) => res.data,
+    }),
+    getRelativeRotationSectors: builder.query({
+      query: () => '/relative-rotation/sectors',
       transformResponse: (res) => res.data,
     }),
   }),
@@ -830,6 +848,7 @@ export const {
   useGetSectorNamesQuery,
   useGetSectorDriftQuery,
   useLazyGetSectorDriftQuery,
+  useGetAmountRatioDriftQuery,
   useLazyGetIntradayDriftQuery,
   useLazyGetNewHighStocksQuery,
   useGetClimbingSectorsQuery,
@@ -851,4 +870,7 @@ export const {
   useGetEtfRotationQuery,
   useGetEtfRankingQuery,
   useGetEtfDetailQuery,
+  useGetRelativeRotationLatestDateQuery,
+  useGetRelativeRotationQuery,
+  useGetRelativeRotationSectorsQuery,
 } = apiSlice

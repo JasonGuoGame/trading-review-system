@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"sync"
 
@@ -12,11 +13,23 @@ import (
 )
 
 type SectorSentimentService struct {
-	repo *repository.SectorSentimentRepository
+	repo      *repository.SectorSentimentRepository
+	rr        *repository.RelativeRotationRepository
+	blacklist []string
 }
 
-func NewSectorSentimentService(repo *repository.SectorSentimentRepository) *SectorSentimentService {
-	return &SectorSentimentService{repo: repo}
+func NewSectorSentimentService(repo *repository.SectorSentimentRepository, rr *repository.RelativeRotationRepository, blacklist []string) *SectorSentimentService {
+	return &SectorSentimentService{repo: repo, rr: rr, blacklist: blacklist}
+}
+
+// shouldFilter reports whether a sector name contains any blacklisted keyword.
+func (s *SectorSentimentService) shouldFilter(name string) bool {
+	for _, kw := range s.blacklist {
+		if strings.Contains(name, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // GetLatestTradeDate returns the most recent trade_date.
@@ -120,10 +133,10 @@ func (s *SectorSentimentService) GetConsistentStrength(tradeDate string) ([]dto.
 		prevKey := row.SectorName + "|" + row.Source
 		prevHigh := prevHighMap[prevKey]
 		items[i] = dto.ConsistentStrengthItem{
-			SectorName:    row.SectorName,
-			StrongDays:    row.StrongDays,
-			RecentRanks:   ranks,
-			Source:        row.Source,
+			SectorName:     row.SectorName,
+			StrongDays:     row.StrongDays,
+			RecentRanks:    ranks,
+			Source:         row.Source,
 			IsNew:          !yesterdaySet[row.SectorName],
 			High20dCount:   row.High20dCount,
 			High60dCount:   row.High60dCount,
@@ -373,9 +386,177 @@ func (s *SectorSentimentService) GetTopSectors(tradeDate string) ([]dto.TopSecto
 	}
 	topBreadthsDTO := make([]dto.TopSectorItem, len(topBreadths))
 	for i, r := range topBreadths {
-		topBreadthsDTO[i] = dto.TopSectorItem{SectorName: r.SectorName, RankPos: r.RankPos, Score: r.Score, TopStock: topStockMap[r.SectorName]}
+		topBreadthsDTO[i] = dto.TopSectorItem{
+			SectorName:          r.SectorName,
+			RankPos:             r.RankPos,
+			Score:               r.Score,
+			TopStock:            topStockMap[r.SectorName],
+			AmountRatio:         r.AmountRatio,
+			AmountRatioQuantile: r.AmountRatioQuantile,
+		}
 	}
 	return topScoresDTO, topBreadthsDTO, nil
+}
+
+// ============================================================
+// Amount-ratio quantile drift (成交额占比分位数漂移)
+// ============================================================
+
+// GetAmountRatioDrift computes, for each requested sector, a daily time series of
+// its amount_ratio (sector turnover / market turnover, %) plus the trailing-window
+// percentile rank of that ratio over the past 30/60/180 trading days. A percentile
+// of 95 on Pct180 means today's capital share beats 95% of the past 180 days.
+func (s *SectorSentimentService) GetAmountRatioDrift(tradeDate string, sectors []string) (*dto.AmountRatioDriftResponse, error) {
+	if tradeDate == "" {
+		var err error
+		tradeDate, err = s.repo.GetLatestTradeDate()
+		if err != nil {
+			return nil, fmt.Errorf("获取最新交易日失败: %w", err)
+		}
+	}
+	if len(sectors) == 0 {
+		return &dto.AmountRatioDriftResponse{TradeDate: tradeDate, Sectors: []dto.SectorAmountRatioDrift{}}, nil
+	}
+
+	// Enough history for a 180-day trailing window plus a full chart.
+	const historyDays = 360
+	sectorRows, err := s.rr.GetSectorDailyAmounts(tradeDate, historyDays, sectors)
+	if err != nil {
+		return nil, fmt.Errorf("板块成交额查询失败: %w", err)
+	}
+	marketTotals, err := s.rr.GetMarketAmountTotals(tradeDate, historyDays)
+	if err != nil {
+		return nil, fmt.Errorf("全市场成交额查询失败: %w", err)
+	}
+
+	// Group rows into per-sector ascending-date series.
+	type dayVal struct {
+		date   string
+		amount float64
+		pct    float64
+	}
+	bySector := make(map[string][]dayVal)
+	for _, r := range sectorRows {
+		if r.TradeDate == "" {
+			continue
+		}
+		bySector[r.SectorName] = append(bySector[r.SectorName], dayVal{date: r.TradeDate, amount: r.Amount, pct: r.PctChange})
+	}
+
+	resp := &dto.AmountRatioDriftResponse{TradeDate: tradeDate, Sectors: make([]dto.SectorAmountRatioDrift, 0, len(sectors))}
+	seen := map[string]bool{}
+	for _, name := range sectors {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		days := bySector[name]
+		if len(days) == 0 {
+			continue
+		}
+		sort.Slice(days, func(i, j int) bool { return days[i].date < days[j].date })
+
+		ratios := make([]float64, len(days))
+		cumReturns := make([]float64, len(days))
+		cumReturns[0] = 100
+		for i, d := range days {
+			if total := marketTotals[d.date]; total > 0 {
+				ratios[i] = d.amount / total * 100
+			}
+			if i > 0 {
+				cumReturns[i] = cumReturns[i-1] * (1 + d.pct/100)
+			}
+		}
+
+		// Divergence: amount_ratio trend vs sector price trend (量价背离).
+		maAR := movingAverage(ratios, 5)
+		divergences := make([]string, len(days))
+		arDeltas := make([]float64, len(days))
+		priceTrends := make([]float64, len(days))
+		for i := range days {
+			j := i - divWindow
+			if j < 0 {
+				continue
+			}
+			dAR := maAR[i] - maAR[j] // 占比变化（百分点，5日MA）
+			var dP float64
+			if cumReturns[j] > 0 {
+				dP = (cumReturns[i]/cumReturns[j] - 1) * 100 // 近10日累计收益（%）
+			}
+			arDeltas[i] = dAR
+			priceTrends[i] = dP
+			switch {
+			case dAR > divMinARDelta && dP < -divMinPriceDelta:
+				divergences[i] = "top" // 占比升、价跌
+			case dAR < -divMinARDelta && dP > divMinPriceDelta:
+				divergences[i] = "bottom" // 占比降、价涨
+			}
+		}
+
+		points := make([]dto.AmountRatioDriftPoint, len(days))
+		for i, d := range days {
+			points[i] = dto.AmountRatioDriftPoint{
+				TradeDate:     d.date,
+				AmountRatio:   ratios[i],
+				SectorAmount:  d.amount,
+				MarketAmount:  marketTotals[d.date],
+				PctChange:     d.pct,
+				CumReturn:     cumReturns[i],
+				PriceTrend10d: priceTrends[i],
+				ArDelta10d:    arDeltas[i],
+				Divergence:    divergences[i],
+				Pct30:         trailingPercentile(ratios, i, 30),
+				Pct60:         trailingPercentile(ratios, i, 60),
+				Pct180:        trailingPercentile(ratios, i, 180),
+			}
+		}
+		resp.Sectors = append(resp.Sectors, dto.SectorAmountRatioDrift{SectorName: name, Points: points})
+	}
+	return resp, nil
+}
+
+// trailingPercentile returns the percentile (0-100) of values[end] within the
+// trailing `window` values ending at `end` — the share of those values that are
+// <= values[end]. Returns nil when fewer than `window` values are available.
+func trailingPercentile(values []float64, end, window int) *float64 {
+	if window <= 0 || end+1 < window {
+		return nil
+	}
+	start := end + 1 - window
+	v := values[end]
+	cnt := 0
+	for i := start; i <= end; i++ {
+		if values[i] <= v {
+			cnt++
+		}
+	}
+	p := float64(cnt) / float64(window) * 100
+	return &p
+}
+
+// Divergence-detection parameters (量价背离).
+const (
+	divWindow        = 10  // 背离检测窗口（交易日）
+	divMinARDelta    = 0.2 // 占比5日MA变化的最小幅度（百分点），低于视为噪声
+	divMinPriceDelta = 1.0 // 近10日累计收益的最小幅度（%），低于视为噪声
+)
+
+// movingAverage returns the trailing simple moving average of values (window
+// capped at the available length at the start of the series).
+func movingAverage(values []float64, window int) []float64 {
+	out := make([]float64, len(values))
+	var sum float64
+	var cnt int
+	for i, v := range values {
+		sum += v
+		cnt++
+		if i >= window {
+			sum -= values[i-window]
+			cnt--
+		}
+		out[i] = sum / float64(cnt)
+	}
+	return out
 }
 
 // ============================================================
@@ -718,7 +899,13 @@ func (s *SectorSentimentService) GetSectorNames() (*dto.SectorListResponse, erro
 	if err != nil {
 		return nil, fmt.Errorf("板块列表查询失败: %w", err)
 	}
-	return &dto.SectorListResponse{Sectors: names}, nil
+	filtered := make([]string, 0, len(names))
+	for _, n := range names {
+		if !s.shouldFilter(n) {
+			filtered = append(filtered, n)
+		}
+	}
+	return &dto.SectorListResponse{Sectors: filtered}, nil
 }
 
 // GetNewHighStocks returns the new-high stocks for a sector on a given date.

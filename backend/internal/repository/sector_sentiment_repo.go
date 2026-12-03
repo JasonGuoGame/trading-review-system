@@ -14,7 +14,7 @@ var broadIndexBlacklist = []string{
 }
 
 type SectorSentimentRepository struct {
-	db     *gorm.DB
+	db      *gorm.DB
 	quantDb *gorm.DB
 }
 
@@ -978,11 +978,35 @@ func (r *SectorSentimentRepository) GetTopSectorScores(tradeDate string) ([]TopS
 // GetTopSectorBreadths returns all sectors ranked by rank_pos from
 // stk_sector_breadths, restricted to the latest intraday snapshot (snapshot_time)
 // of the day. The full ranking is returned so the client can paginate.
+//
+// It also returns each sector's amount_ratio and its percentile rank
+// (amount_ratio_quantile, 0-100) across ALL amount_ratio values in the table —
+// i.e. what fraction of all historical observations have an amount_ratio at or
+// below this sector's value. The percentile is computed with CUME_DIST over the
+// full non-null amount_ratio population, then joined back to the day's rows.
 func (r *SectorSentimentRepository) GetTopSectorBreadths(tradeDate string) ([]TopSectorItem, error) {
-	sql := `SELECT sector_name, rank_pos, red_rate AS score
-		FROM stk_sector_breadths WHERE trade_date = ? AND sector_type = 'industry'
-		  AND snapshot_time <=> (SELECT MAX(snapshot_time) FROM stk_sector_breadths WHERE trade_date = ?)
-		ORDER BY rank_pos ASC`
+	sql := `
+		WITH population AS (
+			SELECT amount_ratio, CUME_DIST() OVER (ORDER BY amount_ratio) AS cum
+			FROM stk_sector_breadths
+			WHERE amount_ratio IS NOT NULL
+		),
+		pop_distinct AS (
+			SELECT amount_ratio, MAX(cum) AS cum
+			FROM population
+			GROUP BY amount_ratio
+		),
+		day_rows AS (
+			SELECT sector_name, rank_pos, red_rate, amount_ratio
+			FROM stk_sector_breadths
+			WHERE trade_date = ? AND sector_type = 'industry'
+			  AND snapshot_time <=> (SELECT MAX(snapshot_time) FROM stk_sector_breadths WHERE trade_date = ?)
+		)
+		SELECT d.sector_name, d.rank_pos, d.red_rate AS score, d.amount_ratio,
+		       ROUND(COALESCE(pd.cum, 0) * 100, 2) AS amount_ratio_quantile
+		FROM day_rows d
+		LEFT JOIN pop_distinct pd ON pd.amount_ratio = d.amount_ratio
+		ORDER BY d.rank_pos ASC`
 	var rows []TopSectorItem
 	if err := r.db.Raw(sql, tradeDate, tradeDate).Scan(&rows).Error; err != nil {
 		return nil, err
@@ -992,15 +1016,17 @@ func (r *SectorSentimentRepository) GetTopSectorBreadths(tradeDate string) ([]To
 
 // TopSectorItem is a simple sector-rank row.
 type TopSectorItem struct {
-	SectorName      string  `gorm:"column:sector_name"`
-	RankPos         int     `gorm:"column:rank_pos"`
-	Score           float64 `gorm:"column:score"`
-	AvgPctChange    float64 `gorm:"column:avg_pct_change"`
-	MoneyScore      float64 `gorm:"column:money_score"`
-	ProfitScore     float64 `gorm:"column:profit_score"`
-	LeaderScore     float64 `gorm:"column:leader_score"`
-	AttackScore     float64 `gorm:"column:attack_score"`
-	ContinuityScore float64 `gorm:"column:continuity_score"`
+	SectorName          string  `gorm:"column:sector_name"`
+	RankPos             int     `gorm:"column:rank_pos"`
+	Score               float64 `gorm:"column:score"`
+	AvgPctChange        float64 `gorm:"column:avg_pct_change"`
+	MoneyScore          float64 `gorm:"column:money_score"`
+	ProfitScore         float64 `gorm:"column:profit_score"`
+	LeaderScore         float64 `gorm:"column:leader_score"`
+	AttackScore         float64 `gorm:"column:attack_score"`
+	ContinuityScore     float64 `gorm:"column:continuity_score"`
+	AmountRatio         float64 `gorm:"column:amount_ratio"`
+	AmountRatioQuantile float64 `gorm:"column:amount_ratio_quantile"`
 }
 
 // GetTopStocksBySectors returns the highest-volume stock per sector for the given date.

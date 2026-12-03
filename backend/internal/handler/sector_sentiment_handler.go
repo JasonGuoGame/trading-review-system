@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"trading-review-system/backend/internal/dto"
 	"trading-review-system/backend/internal/service"
@@ -207,6 +208,27 @@ func (h *SectorSentimentHandler) GetSectors(c *gin.Context) {
 	data, err := h.service.GetSectorNames()
 	if err != nil {
 		log.Printf("[sector-sentiment] GetSectors error: %v", err)
+		c.JSON(http.StatusInternalServerError, dto.APIResponse{Code: 500, Message: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, dto.APIResponse{Code: 200, Message: "OK", Data: data})
+}
+
+// GetAmountRatioDrift returns the amount_ratio quantile drift (成交额占比分位数漂移)
+// for a comma-separated list of sectors.
+func (h *SectorSentimentHandler) GetAmountRatioDrift(c *gin.Context) {
+	tradeDate := h.getTradeDate(c)
+	var sectors []string
+	if s := c.Query("sectors"); s != "" {
+		for _, p := range strings.Split(s, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				sectors = append(sectors, p)
+			}
+		}
+	}
+	data, err := h.service.GetAmountRatioDrift(tradeDate, sectors)
+	if err != nil {
+		log.Printf("[sector-sentiment] GetAmountRatioDrift error: %v", err)
 		c.JSON(http.StatusInternalServerError, dto.APIResponse{Code: 500, Message: err.Error()})
 		return
 	}

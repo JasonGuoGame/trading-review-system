@@ -115,7 +115,7 @@ func Setup(handlers *handler.Handlers, mw *middleware.Middleware) *gin.Engine {
 		api.GET("/strategy-analysis/trend", handlers.ScoreAnalysis.GetTrend)
 		api.GET("/strategy-analysis/market-breadth-buckets", handlers.ScoreAnalysis.GetMarketBreadthBuckets)
 		api.GET("/strategy-analysis/stocks", handlers.StockPool.GetStrategyStocks)
-	api.GET("/strategy-analysis/advancer-bucket-stocks", handlers.StockPool.GetAdvancerBucketStocks)
+		api.GET("/strategy-analysis/advancer-bucket-stocks", handlers.StockPool.GetAdvancerBucketStocks)
 		api.GET("/strategy-analysis/status-heatmap", handlers.StockPool.GetStatusHeatmap)
 		api.GET("/strategy-analysis/mode-ranking", handlers.StockPool.GetModeRanking)
 		api.GET("/strategy-analysis/status-ranking", handlers.StockPool.GetStatusRanking)
@@ -132,84 +132,90 @@ func Setup(handlers *handler.Handlers, mw *middleware.Middleware) *gin.Engine {
 			marketAttack.GET("/sector/:name", handlers.MarketAttack.GetSectorDetail)
 			marketAttack.GET("/stocks", handlers.MarketAttack.GetAllAnomalyStocks)
 			marketAttack.GET("/trend", handlers.MarketAttack.GetSectorTrend)
-		marketAttack.GET("/top-volume", handlers.MarketAttack.GetTopVolume)
-		marketAttack.GET("/limit-summary", handlers.MarketAttack.GetLimitSummary)
-		marketAttack.GET("/limit-stocks", handlers.MarketAttack.GetLimitStocks)
-		marketAttack.GET("/sector-volume", handlers.MarketAttack.GetSectorVolumeRanking)
-	}
+			marketAttack.GET("/top-volume", handlers.MarketAttack.GetTopVolume)
+			marketAttack.GET("/limit-summary", handlers.MarketAttack.GetLimitSummary)
+			marketAttack.GET("/limit-stocks", handlers.MarketAttack.GetLimitStocks)
+			marketAttack.GET("/sector-volume", handlers.MarketAttack.GetSectorVolumeRanking)
+		}
 
-	// RAG AI Analysis
-	rag := api.Group("/rag")
-	{
-		rag.POST("/analyze", handlers.Rag.Analyze)
-		rag.GET("/hot-topics", handlers.Rag.GetHotTopics)
-		rag.GET("/authors", handlers.Rag.GetAuthors)
-		rag.GET("/system-status", handlers.Rag.GetSystemStatus)
-	}
+		// RAG AI Analysis
+		rag := api.Group("/rag")
+		{
+			rag.POST("/analyze", handlers.Rag.Analyze)
+			rag.GET("/hot-topics", handlers.Rag.GetHotTopics)
+			rag.GET("/authors", handlers.Rag.GetAuthors)
+			rag.GET("/system-status", handlers.Rag.GetSystemStatus)
+		}
 
-	// Chip Monitor
-	chipMonitor := api.Group("/chip-monitor")
-	{
-		chipMonitor.GET("/latest-date", handlers.ChipMonitor.GetLatestDate)
+		// Chip Monitor
+		chipMonitor := api.Group("/chip-monitor")
+		{
+			chipMonitor.GET("/latest-date", handlers.ChipMonitor.GetLatestDate)
 			chipMonitor.GET("/radar", handlers.ChipMonitor.GetRadar)
-		chipMonitor.GET("/accumulation", handlers.ChipMonitor.GetAccumulation)
-		chipMonitor.GET("/peak-move", handlers.ChipMonitor.GetPeakMove)
-		chipMonitor.GET("/divergence", handlers.ChipMonitor.GetDivergence)
-		chipMonitor.GET("/distribution", handlers.ChipMonitor.GetDistribution)
+			chipMonitor.GET("/accumulation", handlers.ChipMonitor.GetAccumulation)
+			chipMonitor.GET("/peak-move", handlers.ChipMonitor.GetPeakMove)
+			chipMonitor.GET("/divergence", handlers.ChipMonitor.GetDivergence)
+			chipMonitor.GET("/distribution", handlers.ChipMonitor.GetDistribution)
 			chipMonitor.GET("/search", handlers.ChipMonitor.SearchStock)
-	}
+		}
 
-	// Market Temperature
-	api.GET("/market-temperature/latest-date", handlers.MarketTemperature.GetLatestDate)
-	api.GET("/market-temperature/sector-drill", handlers.MarketTemperature.GetSectorDrill)
-	api.GET("/market-temperature/rsi-stocks", handlers.MarketTemperature.GetRSIExtremeStocks)
-	api.GET("/market-temperature", handlers.MarketTemperature.GetMarketTemperature)
+		// Market Temperature
+		api.GET("/market-temperature/latest-date", handlers.MarketTemperature.GetLatestDate)
+		api.GET("/market-temperature/sector-drill", handlers.MarketTemperature.GetSectorDrill)
+		api.GET("/market-temperature/rsi-stocks", handlers.MarketTemperature.GetRSIExtremeStocks)
+		api.GET("/market-temperature", handlers.MarketTemperature.GetMarketTemperature)
 
-	// Sector Sentiment
-	sectorSentiment := api.Group("/sector-sentiment")
-	{
-		sectorSentiment.GET("/latest-date", handlers.SectorSentiment.GetLatestDate)
-		sectorSentiment.GET("/consistent-strength", handlers.SectorSentiment.GetConsistentStrength)
-		sectorSentiment.GET("/new-faces", handlers.SectorSentiment.GetNewFaces)
-		sectorSentiment.GET("/ice-recovery", handlers.SectorSentiment.GetIceRecovery)
-		sectorSentiment.GET("/divergence", handlers.SectorSentiment.GetDivergence)
-		sectorSentiment.GET("/concentration", handlers.SectorSentiment.GetConcentration)
-		sectorSentiment.GET("/top-sectors", handlers.SectorSentiment.GetTopSectors)
-		sectorSentiment.GET("/top-rising", handlers.SectorSentiment.GetTopRising)
-		sectorSentiment.GET("/top-falling", handlers.SectorSentiment.GetTopFalling)
-		sectorSentiment.GET("/full-report", handlers.SectorSentiment.GetFullReport)
-		sectorSentiment.GET("/sectors", handlers.SectorSentiment.GetSectors)
-		sectorSentiment.GET("/climbing-sectors", handlers.SectorSentiment.GetClimbingSectors)
-		sectorSentiment.GET("/sector-drift", handlers.SectorSentiment.GetSectorDrift)
+		// Relative Rotation
+		api.GET("/relative-rotation/latest-date", handlers.RelativeRotation.GetLatestDate)
+		api.GET("/relative-rotation/sectors", handlers.RelativeRotation.ListSectors)
+		api.GET("/relative-rotation", handlers.RelativeRotation.GetRadar)
+
+		// Sector Sentiment
+		sectorSentiment := api.Group("/sector-sentiment")
+		{
+			sectorSentiment.GET("/latest-date", handlers.SectorSentiment.GetLatestDate)
+			sectorSentiment.GET("/consistent-strength", handlers.SectorSentiment.GetConsistentStrength)
+			sectorSentiment.GET("/new-faces", handlers.SectorSentiment.GetNewFaces)
+			sectorSentiment.GET("/ice-recovery", handlers.SectorSentiment.GetIceRecovery)
+			sectorSentiment.GET("/divergence", handlers.SectorSentiment.GetDivergence)
+			sectorSentiment.GET("/concentration", handlers.SectorSentiment.GetConcentration)
+			sectorSentiment.GET("/top-sectors", handlers.SectorSentiment.GetTopSectors)
+			sectorSentiment.GET("/amount-ratio-drift", handlers.SectorSentiment.GetAmountRatioDrift)
+			sectorSentiment.GET("/top-rising", handlers.SectorSentiment.GetTopRising)
+			sectorSentiment.GET("/top-falling", handlers.SectorSentiment.GetTopFalling)
+			sectorSentiment.GET("/full-report", handlers.SectorSentiment.GetFullReport)
+			sectorSentiment.GET("/sectors", handlers.SectorSentiment.GetSectors)
+			sectorSentiment.GET("/climbing-sectors", handlers.SectorSentiment.GetClimbingSectors)
+			sectorSentiment.GET("/sector-drift", handlers.SectorSentiment.GetSectorDrift)
 			sectorSentiment.GET("/intraday-drift", handlers.SectorSentiment.GetIntradayDrift)
 			sectorSentiment.GET("/new-high-stocks", handlers.SectorSentiment.GetNewHighStocks)
+		}
+
+		// Research Lab
+		researchLab := api.Group("/research-lab")
+		{
+			researchLab.GET("/saved", handlers.ResearchSql.ListSaved)
+			researchLab.POST("/saved", handlers.ResearchSql.CreateSaved)
+			researchLab.PUT("/saved/:id", handlers.ResearchSql.UpdateSaved)
+			researchLab.DELETE("/saved/:id", handlers.ResearchSql.DeleteSaved)
+			researchLab.POST("/execute", handlers.ResearchSql.Execute)
+			researchLab.GET("/history", handlers.ResearchSql.ListHistory)
+			researchLab.DELETE("/history", handlers.ResearchSql.ClearHistory)
+		}
+
+		// ETF Cockpit
+		etf := api.Group("/etf")
+		{
+			etf.GET("/meta", handlers.Etf.GetMeta)
+			etf.GET("/overview", handlers.Etf.GetOverview)
+			etf.GET("/capital-monitor", handlers.Etf.GetCapitalMonitor)
+			etf.GET("/industries", handlers.Etf.GetIndustries)
+			etf.GET("/industry-etfs", handlers.Etf.GetIndustryEtfs)
+			etf.GET("/rotation", handlers.Etf.GetRotation)
+			etf.GET("/ranking", handlers.Etf.GetRanking)
+			etf.GET("/detail", handlers.Etf.GetDetail)
+		}
 	}
 
-	// Research Lab
-	researchLab := api.Group("/research-lab")
-	{
-		researchLab.GET("/saved", handlers.ResearchSql.ListSaved)
-		researchLab.POST("/saved", handlers.ResearchSql.CreateSaved)
-		researchLab.PUT("/saved/:id", handlers.ResearchSql.UpdateSaved)
-		researchLab.DELETE("/saved/:id", handlers.ResearchSql.DeleteSaved)
-		researchLab.POST("/execute", handlers.ResearchSql.Execute)
-		researchLab.GET("/history", handlers.ResearchSql.ListHistory)
-		researchLab.DELETE("/history", handlers.ResearchSql.ClearHistory)
-	}
-
-	// ETF Cockpit
-	etf := api.Group("/etf")
-	{
-		etf.GET("/meta", handlers.Etf.GetMeta)
-		etf.GET("/overview", handlers.Etf.GetOverview)
-		etf.GET("/capital-monitor", handlers.Etf.GetCapitalMonitor)
-		etf.GET("/industries", handlers.Etf.GetIndustries)
-		etf.GET("/industry-etfs", handlers.Etf.GetIndustryEtfs)
-		etf.GET("/rotation", handlers.Etf.GetRotation)
-		etf.GET("/ranking", handlers.Etf.GetRanking)
-		etf.GET("/detail", handlers.Etf.GetDetail)
-	}
-}
-
-return r
+	return r
 }

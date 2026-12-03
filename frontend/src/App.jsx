@@ -9,6 +9,7 @@ import {
   PlusCircleOutlined,
   ReadOutlined,
   RobotOutlined,
+  SwapOutlined,
   ThunderboltOutlined,
   UnorderedListOutlined,
 } from '@ant-design/icons'
@@ -24,6 +25,7 @@ import EtfCockpitPage from './pages/EtfCockpitPage'
 import MarketAttackPage from './pages/MarketAttackPage'
 import MarketTemperaturePage from './pages/MarketTemperaturePage'
 import RAGAnalysisPage from './pages/RAGAnalysisPage'
+import RelativeRotationPage from './pages/RelativeRotationPage'
 import ResearchLabPage from './pages/ResearchLabPage'
 import SectorFundFlowPage from './pages/SectorFundFlowPage'
 import SectorSentimentPage from './pages/SectorSentimentPage'
@@ -48,6 +50,7 @@ const menuItems = [
   { key: '/chip-monitor', icon: <AimOutlined />, label: '筹码监控' },
   { key: '/sector-sentiment', icon: <DashboardOutlined />, label: '板块情绪' },
   { key: '/market-attack', icon: <AimOutlined />, label: '情绪周期' },
+  { key: '/relative-rotation', icon: <SwapOutlined />, label: '相对轮动' },
   { key: '/sector-fund-flow', icon: <FundOutlined />, label: '资金流向' },
   { type: 'divider' },
   { key: '/research-lab', icon: <CodeOutlined />, label: 'SQL研究中心' },
@@ -135,6 +138,7 @@ function App() {
             <Route path="/etf-cockpit" element={<EtfCockpitPage key={`etf-cockpit-${tick}`} />} />
             <Route path="/research-lab" element={<ResearchLabPage />} />
             <Route path="/market-attack" element={<MarketAttackPage />} />
+            <Route path="/relative-rotation" element={<RelativeRotationPage />} />
             <Route path="/sector-fund-flow" element={<SectorFundFlowPage />} />
             <Route path="/stock-pool" element={<StockPoolPage key={`stock-pool-${tick}`} />} />
             <Route path="/trade-playbook" element={<TradePlaybook key={`trade-playbook-${tick}`} />} />
