@@ -595,8 +595,19 @@ func (s *MarketAttackService) GetSectorVolumeRanking(tradeDate string) (*dto.Sec
 }
 
 // GetLimitStocks returns individual stocks for a sector's limit event type.
+// When sectorName is empty, it returns all stocks of that event type.
 func (s *MarketAttackService) GetLimitStocks(tradeDate, sectorName, eventType string) (*dto.LimitStocksResponse, error) {
-	rows, err := s.repo.GetLimitStocksBySector(tradeDate, sectorName, eventType)
+	if tradeDate == "" {
+		latest, _ := s.repo.GetLatestTradeDate()
+		tradeDate = latest
+	}
+	var rows []repository.LimitStockRow
+	var err error
+	if sectorName == "" {
+		rows, err = s.repo.GetLimitStocksAll(tradeDate, eventType)
+	} else {
+		rows, err = s.repo.GetLimitStocksBySector(tradeDate, sectorName, eventType)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("涨跌停股票明细查询失败: %w", err)
 	}
@@ -616,6 +627,39 @@ func (s *MarketAttackService) GetLimitStocks(tradeDate, sectorName, eventType st
 	return &dto.LimitStocksResponse{
 		TradeDate:  tradeDate,
 		SectorName: sectorName,
+		EventType:  eventType,
 		Stocks:     stocks,
+	}, nil
+}
+
+// GetLimitBoardStocks returns today's limit-up stocks with their consecutive
+// board counts, for the 最高连板 drill-down.
+func (s *MarketAttackService) GetLimitBoardStocks(tradeDate string) (*dto.LimitStocksResponse, error) {
+	if tradeDate == "" {
+		latest, _ := s.repo.GetLatestTradeDate()
+		tradeDate = latest
+	}
+	rows, err := s.repo.GetLimitBoardStocks(tradeDate)
+	if err != nil {
+		return nil, fmt.Errorf("连板股票查询失败: %w", err)
+	}
+	stocks := make([]dto.LimitStockItem, 0, len(rows))
+	for _, r := range rows {
+		if s.shouldFilter(r.StockName) {
+			continue
+		}
+		stocks = append(stocks, dto.LimitStockItem{
+			Symbol:     r.Symbol,
+			StockName:  r.StockName,
+			Close:      r.Close,
+			PctChg:     r.PctChg,
+			EventType:  "limit_up",
+			BoardCount: r.BoardCount,
+		})
+	}
+	return &dto.LimitStocksResponse{
+		TradeDate: tradeDate,
+		EventType: "board",
+		Stocks:    stocks,
 	}, nil
 }

@@ -340,6 +340,108 @@ func (r *MarketAttackRepository) GetLimitStocksBySector(tradeDate, sectorName, e
 	return rows, nil
 }
 
+// GetLimitStocksAll returns every stock whose daily close is at its price limit
+// (涨停) / below its price-limit floor (跌停) for the given event type, across
+// all sectors. It compares the close against the exact limit price
+// ROUND(prev_close * (1 ± ratio), 2) so it matches the market-breadth 涨停/跌停
+// counts, and deliberately avoids the intraday minute-kline join and the sector
+// relation join (both unnecessary — and slow / row-duplicating — here).
+func (r *MarketAttackRepository) GetLimitStocksAll(tradeDate, eventType string) ([]LimitStockRow, error) {
+	sql := `
+		WITH r AS (
+			SELECT k.symbol, COALESCE(f.stock_name, k.symbol) AS stock_name, k.close,
+				prev.close AS prev_close,
+				((k.close - prev.close) / NULLIF(prev.close, 0)) * 100 AS pct_chg,
+				CASE WHEN k.symbol LIKE '30%' OR k.symbol LIKE '688%' THEN 0.20 ELSE 0.10 END AS ratio
+			FROM quant_db.stk_daily_kline k
+			JOIN quant_db.stk_daily_kline prev
+				ON k.symbol COLLATE utf8mb4_unicode_ci = prev.symbol COLLATE utf8mb4_unicode_ci
+			   AND prev.trade_date = (SELECT MAX(trade_date) FROM quant_db.stk_daily_kline WHERE trade_date < ?)
+			LEFT JOIN quant_db.stk_stock_fund_flow f
+				ON k.symbol COLLATE utf8mb4_unicode_ci = f.symbol COLLATE utf8mb4_unicode_ci
+			   AND k.trade_date = f.trade_date
+			WHERE k.trade_date = ?
+			  AND k.symbol NOT IN ('000001.SH','399001.SZ','399006.SZ','000300.SH','000852.SH')
+		)
+		SELECT symbol, stock_name, close, pct_chg, ? AS event_type
+		FROM r
+		WHERE (? = 'limit_up'   AND close >= ROUND(prev_close * (1 + ratio), 2))
+		   OR (? = 'limit_down' AND close <= ROUND(prev_close * (1 - ratio), 2))
+		ORDER BY ABS(pct_chg) DESC
+	`
+	var rows []LimitStockRow
+	if err := r.db.Raw(sql, tradeDate, tradeDate, eventType, eventType, eventType).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// LimitBoardRow is a limit-up stock with its consecutive-board count (连板数).
+type LimitBoardRow struct {
+	Symbol     string  `gorm:"column:symbol"`
+	StockName  string  `gorm:"column:stock_name"`
+	Close      float64 `gorm:"column:close"`
+	PctChg     float64 `gorm:"column:pct_chg"`
+	BoardCount int     `gorm:"column:board_count"`
+}
+
+// GetLimitBoardStocks returns every stock that closed limit-up today, together
+// with its consecutive limit-up board count (number of consecutive trading days
+// ending today on which it closed at/near limit-up). Sorted by board count desc.
+func (r *MarketAttackRepository) GetLimitBoardStocks(tradeDate string) ([]LimitBoardRow, error) {
+	sql := `
+		WITH recent_dates AS (
+			SELECT trade_date FROM quant_db.stk_daily_kline
+			WHERE trade_date <= ?
+			GROUP BY trade_date
+			ORDER BY trade_date DESC
+			LIMIT 30
+		),
+		k AS (
+			SELECT k.symbol, k.trade_date, k.close,
+				LAG(k.close) OVER (PARTITION BY k.symbol ORDER BY k.trade_date) AS prev_close,
+				CASE WHEN k.symbol LIKE '30%' OR k.symbol LIKE '688%' THEN 0.20 ELSE 0.10 END AS limit_pct
+			FROM quant_db.stk_daily_kline k
+			JOIN recent_dates d ON d.trade_date = k.trade_date
+			WHERE k.symbol NOT IN ('000001.SH','399001.SZ','399006.SZ','000300.SH','000852.SH')
+		),
+		r AS (
+			SELECT symbol, trade_date, close,
+				(close - prev_close) / NULLIF(prev_close, 0) * 100 AS pct_chg,
+				limit_pct,
+				CASE WHEN close >= ROUND(prev_close * (1 + limit_pct), 2) THEN 1 ELSE 0 END AS is_lu
+			FROM k
+			WHERE prev_close IS NOT NULL
+		),
+		ranked AS (
+			SELECT symbol, trade_date, close, pct_chg, is_lu,
+				ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY trade_date DESC) AS rn
+			FROM r
+		),
+		run_end AS (
+			SELECT symbol,
+				MIN(CASE WHEN is_lu = 0 THEN rn END) AS first_miss,
+				MAX(rn) AS max_rn
+			FROM ranked
+			GROUP BY symbol
+		)
+		SELECT t.symbol, COALESCE(f.stock_name, t.symbol) AS stock_name, t.close, t.pct_chg,
+			COALESCE(ru.first_miss, ru.max_rn + 1) - 1 AS board_count
+		FROM ranked t
+		JOIN run_end ru ON ru.symbol = t.symbol
+		LEFT JOIN quant_db.stk_stock_fund_flow f
+			ON f.symbol COLLATE utf8mb4_unicode_ci = t.symbol COLLATE utf8mb4_unicode_ci
+		   AND f.trade_date = ?
+		WHERE t.rn = 1 AND t.is_lu = 1
+		ORDER BY board_count DESC, pct_chg DESC
+	`
+	var rows []LimitBoardRow
+	if err := r.db.Raw(sql, tradeDate, tradeDate).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
 // SectorCount holds a sector name and count.
 type SectorCount struct {
 	SectorName string `gorm:"column:sector_name"`

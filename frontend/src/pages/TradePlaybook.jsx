@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Typography, Card, Row, Col, Tag, Checkbox, Button, Spin, Collapse, Progress, message, DatePicker, Select, Segmented, Pagination } from 'antd';
+import { Typography, Card, Row, Col, Tag, Checkbox, Button, Spin, Collapse, Progress, message, DatePicker, Select, Segmented, Pagination, Modal, Table, Empty, Tooltip } from 'antd';
 import {
   CheckCircleOutlined, CloseCircleOutlined, ThunderboltOutlined,
   RiseOutlined, FallOutlined, AimOutlined, CalendarOutlined,
@@ -12,6 +12,7 @@ import {
   useGetSectorFundFlowQuery, useGetTopMarketAttacksQuery,
   useGetMarketEarningEffectQuery, useGetStockPoolQuery,
   useGetTradeChecklistQuery, useUpsertTradeChecklistMutation,
+  useLazyGetLimitStocksQuery, useLazyGetLimitBoardStocksQuery,
 } from '../app/api';
 
 const { Title, Text } = Typography;
@@ -46,8 +47,20 @@ const StepHeader = ({ step, title, icon, passed }) => (
   </div>
 );
 
-const StatCard = ({ label, value, suffix = '', color = '#fff', sub, small }) => (
-  <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 8, padding: small ? '8px 10px' : '12px 16px', textAlign: 'center', border: '1px solid rgba(255,255,255,0.06)', height: '100%' }}>
+const StatCard = ({ label, value, suffix = '', color = '#fff', sub, small, onClick }) => (
+  <div
+    onClick={onClick}
+    title={onClick ? '点击查看详情' : undefined}
+    style={{
+      background: onClick ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)',
+      borderRadius: 8,
+      padding: small ? '8px 10px' : '12px 16px',
+      textAlign: 'center',
+      border: '1px solid rgba(255,255,255,0.06)',
+      height: '100%',
+      cursor: onClick ? 'pointer' : 'default',
+    }}
+  >
     <Text type="secondary" style={{ fontSize: small ? 10 : 11 }}>{label}</Text>
     <div style={{ fontSize: small ? 18 : 24, fontWeight: 700, color, lineHeight: 1.3 }}>{value}{suffix}</div>
     {sub && <Text type="secondary" style={{ fontSize: 10 }}>{sub}</Text>}
@@ -62,6 +75,21 @@ const TradePlaybook = () => {
   const selectedDateStr = selectedDate.format('YYYY-MM-DD');
   const isToday = selectedDateStr === dayjs().format('YYYY-MM-DD');
   const [checkItems, setCheckItems] = useState({});
+
+  // 涨跌停 / 最高连板 明细弹窗
+  const [limitModal, setLimitModal] = useState(null); // { title, mode: 'limit' | 'board' }
+  const [triggerLimitStocks, { data: limitStocksData, isFetching: limitStocksLoading }] = useLazyGetLimitStocksQuery();
+  const [triggerBoardStocks, { data: boardStocksData, isFetching: boardStocksLoading }] = useLazyGetLimitBoardStocksQuery();
+
+  const openLimitModal = (eventType, title) => {
+    setLimitModal({ title, mode: 'limit' });
+    triggerLimitStocks({ trade_date: selectedDateStr, event_type: eventType });
+  };
+  const openBoardModal = () => {
+    setLimitModal({ title: '最高连板', mode: 'board' });
+    triggerBoardStocks(selectedDateStr);
+  };
+  const closeLimitModal = () => setLimitModal(null);
 
   const { data: breadth } = useGetMarketBreadthQuery(selectedDateStr, { refetchOnMountOrArgChange: true });
   const { data: topSectorScoresRaw } = useGetTopSectorScoresQuery({ trade_date: selectedDateStr, limit: 3 }, { refetchOnMountOrArgChange: true });
@@ -202,6 +230,17 @@ const TradePlaybook = () => {
 
   const earningLabel = earningEffect?.sentiment || '--';
 
+  // 涨跌停 / 最高连板 弹窗数据
+  const limitStocks = limitStocksData?.stocks || [];
+  const boardStocksAll = boardStocksData?.stocks || [];
+  const boardLadder = boardStocksAll.filter((s) => (s.board_count || 0) >= 2); // 连板 ≥2 板
+  const isBoardMode = limitModal?.mode === 'board';
+  const modalStocks = isBoardMode ? boardLadder : limitStocks;
+  const modalLoading = isBoardMode ? boardStocksLoading : limitStocksLoading;
+  const modalTitle = isBoardMode
+    ? `最高连板 · 连板梯队（${boardLadder.length} 只）`
+    : `${limitModal?.title || ''}（${limitStocks.length} 只）`;
+
   return (
     <div style={{ padding: '24px', background: '#0a0a0a', minHeight: '100vh' }}>
       <header style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -244,8 +283,8 @@ const TradePlaybook = () => {
                 <Col span={4}><StatCard label="上涨家数" value={advancers.toLocaleString()} color="#52c41a" /></Col>
                 <Col span={4}><StatCard label="下跌家数" value={decliners.toLocaleString()} color="#ff4d4f" /></Col>
                 <Col span={4}><StatCard label="上涨占比" value={upRatio} suffix="%" color={upRatio > 50 ? '#52c41a' : '#ff4d4f'} /></Col>
-                <Col span={4}><StatCard label="涨停" value={limitUp} suffix="家" color="#ff7a45" sub={`炸板${brokenLimit}家`} /></Col>
-                <Col span={4}><StatCard label="跌停" value={limitDown} suffix="家" color="#ff4d4f" /></Col>
+                <Col span={4}><StatCard label="涨停" value={limitUp} suffix="家" color="#ff7a45" sub={`炸板${brokenLimit}家`} onClick={() => openLimitModal('limit_up', '涨停股')} /></Col>
+                <Col span={4}><StatCard label="跌停" value={limitDown} suffix="家" color="#ff4d4f" onClick={() => openLimitModal('limit_down', '跌停股')} /></Col>
                 <Col span={4}><StatCard label="炸板率" value={brokenRate.toFixed(1)} suffix="%" color={brokenRate > 30 ? '#ff4d4f' : '#52c41a'} /></Col>
               </Row>
 
@@ -400,7 +439,7 @@ const TradePlaybook = () => {
                   <Col span={4}><StatCard label="首板溢价" value={firstBoardPremium > 0 ? `+${firstBoardPremium.toFixed(2)}` : firstBoardPremium.toFixed(2)} suffix="%" color={firstBoardPremium >= 0 ? '#52c41a' : '#ff4d4f'} small /></Col>
                   <Col span={4}><StatCard label="二板溢价" value={secondBoardPremium > 0 ? `+${secondBoardPremium.toFixed(2)}` : secondBoardPremium.toFixed(2)} suffix="%" color={secondBoardPremium >= 0 ? '#52c41a' : '#ff4d4f'} small /></Col>
                   <Col span={4}><StatCard label="三板溢价" value={thirdBoardPremium > 0 ? `+${thirdBoardPremium.toFixed(2)}` : thirdBoardPremium.toFixed(2)} suffix="%" color={thirdBoardPremium >= 0 ? '#52c41a' : '#ff4d4f'} small /></Col>
-                  <Col span={4}><StatCard label="最高连板" value={highestBoard} suffix="板" color="#ff7a45" small /></Col>
+                  <Col span={4}><StatCard label="最高连板" value={highestBoard} suffix="板" color="#ff7a45" small onClick={openBoardModal} /></Col>
                   <Col span={4}>
                     <div style={{ textAlign: 'center', padding: '4px', background: 'rgba(255,255,255,0.04)', borderRadius: 6 }}>
                       <Text type="secondary" style={{ fontSize: 11 }}>板数分布</Text>
@@ -762,6 +801,41 @@ const TradePlaybook = () => {
           </Panel>
         </Collapse>
       </Card>
+
+      {/* 涨跌停 / 最高连板 明细弹窗 */}
+      <Modal
+        title={modalTitle}
+        open={!!limitModal}
+        onCancel={closeLimitModal}
+        footer={null}
+        width={isBoardMode ? 680 : 560}
+      >
+        {modalLoading && <Spin style={{ display: 'block', margin: '20px auto' }} />}
+        {!modalLoading && modalStocks.length > 0 && (
+          <Table
+            dataSource={modalStocks}
+            rowKey="symbol"
+            size="small"
+            scroll={{ y: 420 }}
+            pagination={false}
+            columns={[
+              { title: '股票', dataIndex: 'stock_name', key: 'stock_name', width: 120 },
+              { title: '代码', dataIndex: 'symbol', key: 'symbol', width: 100, render: (s) => <span style={{ color: '#58a6ff' }}>{s}</span> },
+              ...(isBoardMode ? [{
+                title: '连板', dataIndex: 'board_count', key: 'board_count', width: 70, align: 'center',
+                sorter: (a, b) => (a.board_count || 0) - (b.board_count || 0),
+                defaultSortOrder: 'descend',
+                render: (v) => <Tag color="red" style={{ margin: 0 }}>{v}板</Tag>,
+              }] : []),
+              { title: '收盘', dataIndex: 'close', key: 'close', width: 80, align: 'right', render: (v) => v?.toFixed(2) },
+              { title: '涨跌幅', dataIndex: 'pct_chg', key: 'pct_chg', width: 90, align: 'right', sorter: (a, b) => a.pct_chg - b.pct_chg, render: (v) => <span style={{ color: v >= 0 ? '#e84749' : '#3f8600', fontWeight: 600 }}>{v >= 0 ? '+' : ''}{v?.toFixed(2)}%</span> },
+            ]}
+          />
+        )}
+        {!modalLoading && modalStocks.length === 0 && (
+          <Empty description="暂无数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        )}
+      </Modal>
     </div>
   );
 };

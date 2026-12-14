@@ -130,11 +130,12 @@ type LimitSummaryResponse struct {
 
 // LimitStockItem holds a single stock with its limit event info.
 type LimitStockItem struct {
-	Symbol    string  `json:"symbol"`
-	StockName string  `json:"stock_name"`
-	Close     float64 `json:"close"`
-	PctChg    float64 `json:"pct_chg"`
-	EventType string  `json:"event_type"`
+	Symbol     string  `json:"symbol"`
+	StockName  string  `json:"stock_name"`
+	Close      float64 `json:"close"`
+	PctChg     float64 `json:"pct_chg"`
+	EventType  string  `json:"event_type"`
+	BoardCount int     `json:"board_count"` // 连板数（仅最高连板接口填充，其余为 0）
 }
 
 // LimitStocksResponse is the API response for stocks in a sector+event_type.

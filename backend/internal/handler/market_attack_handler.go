@@ -141,16 +141,24 @@ func (h *MarketAttackHandler) GetSectorVolumeRanking(c *gin.Context) {
 	c.JSON(http.StatusOK, dto.APIResponse{Code: 200, Message: "OK", Data: data})
 }
 
-// GetLimitStocks returns individual stocks for a sector's limit event.
+// GetLimitStocks returns individual stocks for a sector's limit event. When
+// sector_name is empty, it returns every stock of that event type.
 func (h *MarketAttackHandler) GetLimitStocks(c *gin.Context) {
 	tradeDate := c.Query("trade_date")
 	sectorName := c.Query("sector_name")
-	if sectorName == "" {
-		c.JSON(http.StatusBadRequest, dto.APIResponse{Code: 400, Message: "sector_name is required"})
-		return
-	}
 	eventType := c.Query("event_type")
 	data, err := h.service.GetLimitStocks(tradeDate, sectorName, eventType)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.APIResponse{Code: 500, Message: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, dto.APIResponse{Code: 200, Message: "OK", Data: data})
+}
+
+// GetLimitBoardStocks returns today's limit-up stocks with consecutive board counts.
+func (h *MarketAttackHandler) GetLimitBoardStocks(c *gin.Context) {
+	tradeDate := c.Query("trade_date")
+	data, err := h.service.GetLimitBoardStocks(tradeDate)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.APIResponse{Code: 500, Message: err.Error()})
 		return

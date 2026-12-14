@@ -524,7 +524,16 @@ export const apiSlice = createApi({
       transformResponse: (res) => res.data,
     }),
     getLimitStocks: builder.query({
-      query: ({ trade_date, sector_name, event_type }) => `/market-attack/limit-stocks?trade_date=${trade_date || ''}&sector_name=${encodeURIComponent(sector_name)}&event_type=${event_type || ''}`,
+      query: ({ trade_date, sector_name, event_type }) => {
+        const params = new URLSearchParams({ trade_date: trade_date || '' })
+        if (sector_name) params.set('sector_name', sector_name)
+        if (event_type) params.set('event_type', event_type)
+        return `/market-attack/limit-stocks?${params.toString()}`
+      },
+      transformResponse: (res) => res.data,
+    }),
+    getLimitBoardStocks: builder.query({
+      query: (tradeDate) => `/market-attack/limit-board-stocks?trade_date=${tradeDate || ''}`,
       transformResponse: (res) => res.data,
     }),
     getSectorVolumeRanking: builder.query({
@@ -822,6 +831,7 @@ export const {
   useGetTopVolumeStocksQuery,
   useGetLimitSummaryQuery,
   useLazyGetLimitStocksQuery,
+  useLazyGetLimitBoardStocksQuery,
   useGetSectorVolumeRankingQuery,
   useGetChipLatestDateQuery,
   useGetChipRadarQuery,

@@ -135,6 +135,7 @@ func Setup(handlers *handler.Handlers, mw *middleware.Middleware) *gin.Engine {
 			marketAttack.GET("/top-volume", handlers.MarketAttack.GetTopVolume)
 			marketAttack.GET("/limit-summary", handlers.MarketAttack.GetLimitSummary)
 			marketAttack.GET("/limit-stocks", handlers.MarketAttack.GetLimitStocks)
+			marketAttack.GET("/limit-board-stocks", handlers.MarketAttack.GetLimitBoardStocks)
 			marketAttack.GET("/sector-volume", handlers.MarketAttack.GetSectorVolumeRanking)
 		}
 
